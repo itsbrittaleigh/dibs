@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { ChevronLeft, ChevronRight, Pencil, Plus, Settings2, Tags, Trash2 } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -19,7 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { getBucketAllocations, saveBucketAllocations } from '@/lib/allocations'
+import { getBucketAllocations } from '@/lib/allocations'
 import {
   BUCKETS,
   type BucketAllocations,
@@ -32,9 +32,8 @@ import {
   type MonthKey,
   shiftMonth,
   sortTransactionsByRecentDate,
-  validateAllocations,
 } from '@/lib/budget'
-import { createCategory, deleteCategory, listCategories } from '@/lib/categories'
+import { createCategory, listCategories } from '@/lib/categories'
 import { centsToInputValue, formatCents, parseAmountToCents } from '@/lib/currency'
 import { createExpense, deleteExpense, listExpenses, updateExpense } from '@/lib/expenses'
 import type { BucketId, Category, Expense, TransactionType } from '@/types/database'
@@ -71,20 +70,6 @@ export default function ExpensesPage() {
   const [formError, setFormError] = React.useState<string | null>(null)
   const [saving, setSaving] = React.useState(false)
   const [creatingCategory, setCreatingCategory] = React.useState(false)
-
-  const [allocDialogOpen, setAllocDialogOpen] = React.useState(false)
-  const [allocDraft, setAllocDraft] = React.useState<{
-    needs: string
-    fun: string
-    future_you: string
-  }>({ needs: '50', fun: '30', future_you: '20' })
-  const [allocError, setAllocError] = React.useState<string | null>(null)
-  const [savingAlloc, setSavingAlloc] = React.useState(false)
-
-  const [catDialogOpen, setCatDialogOpen] = React.useState(false)
-  const [catManageName, setCatManageName] = React.useState('')
-  const [catManageError, setCatManageError] = React.useState<string | null>(null)
-  const [deletingCategoryId, setDeletingCategoryId] = React.useState<string | null>(null)
 
   const monthRange = React.useMemo(() => getMonthRange(monthKey), [monthKey])
 
@@ -146,94 +131,21 @@ export default function ExpensesPage() {
     setDialogOpen(true)
   }
 
-  const openAllocDialog = () => {
-    setAllocDraft({
-      needs: String(allocations.needs),
-      fun: String(allocations.fun),
-      future_you: String(allocations.future_you),
-    })
-    setAllocError(null)
-    setAllocDialogOpen(true)
-  }
-
-  const openCatDialog = () => {
-    setCatManageName('')
-    setCatManageError(null)
-    setCatDialogOpen(true)
-  }
-
-  const handleCreateCategory = async (nameToCreate: string, selectInForm: boolean) => {
-    if (!nameToCreate.trim()) return
-    if (selectInForm) {
-      setFormError(null)
-    } else {
-      setCatManageError(null)
-    }
+  const handleCreateCategory = async () => {
+    if (!newCategoryName.trim()) return
+    setFormError(null)
     setCreatingCategory(true)
     try {
-      const created = await createCategory(nameToCreate)
+      const created = await createCategory(newCategoryName)
       setCategories((prev) =>
         [...prev, created].sort((a, b) => a.name.localeCompare(b.name)),
       )
-      if (selectInForm) {
-        setCategoryId(created.id)
-        setNewCategoryName('')
-      } else {
-        setCatManageName('')
-      }
+      setCategoryId(created.id)
+      setNewCategoryName('')
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to create category.'
-      if (selectInForm) {
-        setFormError(msg)
-      } else {
-        setCatManageError(msg)
-      }
+      setFormError(err instanceof Error ? err.message : 'Failed to create category.')
     } finally {
       setCreatingCategory(false)
-    }
-  }
-
-  const handleDeleteCategory = async (id: string) => {
-    setCatManageError(null)
-    setDeletingCategoryId(id)
-    try {
-      await deleteCategory(id)
-      setCategories((prev) => prev.filter((c) => c.id !== id))
-      if (categoryId === id) {
-        setCategoryId(NONE_VALUE)
-      }
-    } catch (err) {
-      setCatManageError(err instanceof Error ? err.message : 'Failed to delete category.')
-    } finally {
-      setDeletingCategoryId(null)
-    }
-  }
-
-  const handleSaveAllocations = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setAllocError(null)
-
-    const parsed: BucketAllocations = {
-      needs: Number(allocDraft.needs),
-      fun: Number(allocDraft.fun),
-      future_you: Number(allocDraft.future_you),
-    }
-
-    const validationError = validateAllocations(parsed)
-    if (validationError) {
-      setAllocError(validationError)
-      return
-    }
-
-    setSavingAlloc(true)
-    try {
-      const saved = await saveBucketAllocations(parsed)
-      setAllocations(saved)
-      setAllocDialogOpen(false)
-    } catch (err) {
-      setAllocError(err instanceof Error ? err.message : 'Failed to save allocations.')
-    } finally {
-      setSavingAlloc(false)
     }
   }
 
@@ -312,11 +224,6 @@ export default function ExpensesPage() {
     }
   }
 
-  const draftSum =
-    (Number.isFinite(Number(allocDraft.needs)) ? Number(allocDraft.needs) : 0) +
-    (Number.isFinite(Number(allocDraft.fun)) ? Number(allocDraft.fun) : 0) +
-    (Number.isFinite(Number(allocDraft.future_you)) ? Number(allocDraft.future_you) : 0)
-
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -346,20 +253,10 @@ export default function ExpensesPage() {
           </Button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={openAllocDialog}>
-            <Settings2 className="h-4 w-4" aria-hidden="true" />
-            <span>Targets</span>
-          </Button>
-          <Button type="button" variant="outline" size="sm" onClick={openCatDialog}>
-            <Tags className="h-4 w-4" aria-hidden="true" />
-            <span>Categories</span>
-          </Button>
-          <Button type="button" onClick={openAddDialog} className="w-full sm:w-auto">
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            <span>Add transaction</span>
-          </Button>
-        </div>
+        <Button type="button" onClick={openAddDialog} className="w-full sm:w-auto">
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          <span>Add transaction</span>
+        </Button>
       </div>
 
       {loadError && (
@@ -671,7 +568,7 @@ export default function ExpensesPage() {
                 <Button
                   type="button"
                   variant="secondary"
-                  onClick={() => handleCreateCategory(newCategoryName, true)}
+                  onClick={handleCreateCategory}
                   disabled={saving || creatingCategory || !newCategoryName.trim()}
                 >
                   {creatingCategory ? 'Adding...' : 'Add'}
@@ -708,156 +605,6 @@ export default function ExpensesPage() {
               </Button>
             </DialogFooter>
           </form>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={allocDialogOpen} onOpenChange={setAllocDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Bucket target allocations</DialogTitle>
-            <DialogDescription>
-              Customize your target percentages for Needs, Fun, and Future you. Targets must sum
-              to 100%.
-            </DialogDescription>
-          </DialogHeader>
-
-          <form onSubmit={handleSaveAllocations} className="space-y-4" noValidate>
-            {allocError && (
-              <div
-                role="alert"
-                className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-              >
-                {allocError}
-              </div>
-            )}
-
-            <div className="grid gap-4 sm:grid-cols-3">
-              <div className="space-y-2">
-                <Label htmlFor="alloc-needs">Needs (%)</Label>
-                <Input
-                  id="alloc-needs"
-                  type="number"
-                  min={0}
-                  max={100}
-                  value={allocDraft.needs}
-                  onChange={(e) => setAllocDraft((d) => ({ ...d, needs: e.target.value }))}
-                  disabled={savingAlloc}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="alloc-fun">Fun (%)</Label>
-                <Input
-                  id="alloc-fun"
-                  type="number"
-                  min={0}
-                  max={100}
-                  value={allocDraft.fun}
-                  onChange={(e) => setAllocDraft((d) => ({ ...d, fun: e.target.value }))}
-                  disabled={savingAlloc}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="alloc-future">Future you (%)</Label>
-                <Input
-                  id="alloc-future"
-                  type="number"
-                  min={0}
-                  max={100}
-                  value={allocDraft.future_you}
-                  onChange={(e) => setAllocDraft((d) => ({ ...d, future_you: e.target.value }))}
-                  disabled={savingAlloc}
-                />
-              </div>
-            </div>
-
-            <p className="text-sm text-muted-foreground">
-              Total: <span className="font-medium text-foreground">{draftSum}%</span>
-            </p>
-
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setAllocDialogOpen(false)}
-                disabled={savingAlloc}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" disabled={savingAlloc}>
-                {savingAlloc ? 'Saving...' : 'Save targets'}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={catDialogOpen} onOpenChange={setCatDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Manage categories</DialogTitle>
-            <DialogDescription>
-              Add or remove your personal categories. Categories in use by existing transactions
-              cannot be deleted.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-4">
-            {catManageError && (
-              <div
-                role="alert"
-                className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-              >
-                {catManageError}
-              </div>
-            )}
-
-            <div className="flex gap-2">
-              <Input
-                aria-label="Add category name"
-                placeholder="New category name..."
-                value={catManageName}
-                onChange={(e) => setCatManageName(e.target.value)}
-                disabled={creatingCategory}
-              />
-              <Button
-                type="button"
-                onClick={() => handleCreateCategory(catManageName, false)}
-                disabled={creatingCategory || !catManageName.trim()}
-              >
-                {creatingCategory ? 'Adding...' : 'Add'}
-              </Button>
-            </div>
-
-            <ul className="max-h-64 divide-y overflow-y-auto rounded-md border">
-              {categories.length === 0 ? (
-                <li className="px-3 py-4 text-center text-sm text-muted-foreground">
-                  No categories yet.
-                </li>
-              ) : (
-                categories.map((cat) => (
-                  <li key={cat.id} className="flex items-center justify-between px-3 py-2">
-                    <span className="text-sm">{cat.name}</span>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`Delete category ${cat.name}`}
-                      disabled={deletingCategoryId === cat.id}
-                      onClick={() => handleDeleteCategory(cat.id)}
-                    >
-                      <Trash2 className="h-4 w-4 text-destructive" aria-hidden="true" />
-                    </Button>
-                  </li>
-                ))
-              )}
-            </ul>
-          </div>
-
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setCatDialogOpen(false)}>
-              Done
-            </Button>
-          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

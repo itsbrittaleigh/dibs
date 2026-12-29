@@ -5,6 +5,7 @@ import { AuthProvider } from '@/contexts/AuthContext'
 import AuthCallbackPage from '@/pages/AuthCallbackPage'
 import ExpensesPage from '@/pages/ExpensesPage'
 import LoginPage from '@/pages/LoginPage'
+import SettingsPage from '@/pages/SettingsPage'
 import SignupPage from '@/pages/SignupPage'
 
 export function AppRoutes() {
@@ -21,6 +22,14 @@ export function AppRoutes() {
           element={
             <AppShell>
               <ExpensesPage />
+            </AppShell>
+          }
+        />
+        <Route
+          path="/settings"
+          element={
+            <AppShell>
+              <SettingsPage />
             </AppShell>
           }
         />

@@ -19,6 +19,12 @@ vi.mock('./lib/expenses', () => ({
 vi.mock('./lib/categories', () => ({
   listCategories: vi.fn().mockResolvedValue([]),
   createCategory: vi.fn(),
+  deleteCategory: vi.fn(),
+}))
+
+vi.mock('./lib/allocations', () => ({
+  getBucketAllocations: vi.fn().mockResolvedValue({ needs: 50, fun: 30, future_you: 20 }),
+  saveBucketAllocations: vi.fn(),
 }))
 
 const useAuthMock = vi.mocked(useAuth)
@@ -62,5 +68,25 @@ describe('App route guards', () => {
     )
 
     expect(screen.getByRole('button', { name: /add transaction/i })).toBeInTheDocument()
+  })
+
+  it('renders SettingsPage on /settings for authenticated users', async () => {
+    useAuthMock.mockReturnValue({
+      user: { id: 'u1', email: 'me@example.com' } as never,
+      session: {} as never,
+      loading: false,
+      signInWithEmail: vi.fn(),
+      signUpWithEmail: vi.fn(),
+      signInWithGoogle: vi.fn(),
+      signOut: vi.fn(),
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/settings']}>
+        <AppRoutes />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument()
   })
 })

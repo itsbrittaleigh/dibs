@@ -172,23 +172,18 @@ describe('ExpensesPage', () => {
     })
   })
 
-  it('allows customizing bucket allocations and managing categories with in-use protection', async () => {
+  it('omits Targets and Categories header buttons and supports inline category creation in transaction modal', async () => {
     const user = userEvent.setup()
     vi.mocked(expensesLib.listExpenses).mockResolvedValue([])
     vi.mocked(categoriesLib.listCategories).mockResolvedValue([
       { id: 'c1', user_id: 'u1', name: 'Groceries', created_at: '2026-01-01' },
-      { id: 'c2', user_id: 'u1', name: 'UnusedCat', created_at: '2026-01-01' },
     ])
-    vi.mocked(allocationsLib.saveBucketAllocations).mockResolvedValue({
-      needs: 60,
-      fun: 20,
-      future_you: 20,
+    vi.mocked(categoriesLib.createCategory).mockResolvedValue({
+      id: 'c2',
+      user_id: 'u1',
+      name: 'Subscriptions',
+      created_at: '2026-01-02',
     })
-    vi.mocked(categoriesLib.deleteCategory)
-      .mockRejectedValueOnce(
-        new Error('This category is used by existing transactions and cannot be deleted.'),
-      )
-      .mockResolvedValueOnce(undefined)
 
     render(<ExpensesPage />)
 
@@ -196,33 +191,16 @@ describe('ExpensesPage', () => {
       expect(screen.getByText('Target 50%')).toBeInTheDocument()
     })
 
-    // Open Targets dialog & test validation + save
-    await user.click(screen.getByRole('button', { name: /targets/i }))
-    const needsInput = screen.getByLabelText('Needs (%)')
-    const funInput = screen.getByLabelText('Fun (%)')
-    await user.clear(needsInput)
-    await user.type(needsInput, '60')
-    await user.click(screen.getByRole('button', { name: 'Save targets' }))
-    expect(screen.getByRole('alert')).toHaveTextContent(/sum to 100%/i)
+    expect(screen.queryByRole('button', { name: /^targets$/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^categories$/i })).not.toBeInTheDocument()
 
-    await user.clear(funInput)
-    await user.type(funInput, '20')
-    await user.click(screen.getByRole('button', { name: 'Save targets' }))
+    await user.click(screen.getByRole('button', { name: /add transaction/i }))
+    await user.type(screen.getByLabelText('New category name'), 'Subscriptions')
+    await user.click(screen.getByRole('button', { name: 'Add' }))
 
     await waitFor(() => {
-      expect(screen.getByText('Target 60%')).toBeInTheDocument()
-    })
-
-    // Open Categories dialog & test in-use block + unused delete
-    await user.click(screen.getByRole('button', { name: /categories/i }))
-    await user.click(screen.getByRole('button', { name: 'Delete category Groceries' }))
-    await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent(/used by existing transactions/i)
-    })
-
-    await user.click(screen.getByRole('button', { name: 'Delete category UnusedCat' }))
-    await waitFor(() => {
-      expect(screen.queryByText('UnusedCat')).not.toBeInTheDocument()
+      expect(categoriesLib.createCategory).toHaveBeenCalledWith('Subscriptions')
+      expect(screen.getByRole('combobox', { name: /Category/i })).toHaveTextContent('Subscriptions')
     })
   })
 
