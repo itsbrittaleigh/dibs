@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { getBucketAllocations, saveBucketAllocations } from './allocations'
 import { createCategory, deleteCategory, listCategories } from './categories'
+import {
+  deleteCategoryBudgetSnapshot,
+  listCategoryBudgets,
+  saveCategoryBudgetSnapshot,
+} from './categoryBudgets'
 import { createExpense, deleteExpense, listExpenses, updateExpense } from './expenses'
 
 const { fromMock } = vi.hoisted(() => ({
@@ -134,5 +139,53 @@ describe('categories, allocations & expenses services', () => {
     const deleteEq = vi.fn().mockResolvedValue({ error: null })
     fromMock.mockReturnValueOnce({ delete: () => ({ eq: deleteEq }) })
     await expect(deleteExpense('e2')).resolves.toBeUndefined()
+  })
+
+  it('lists, saves, and deletes category budget snapshots', async () => {
+    const orderMock = vi.fn().mockResolvedValue({
+      data: [
+        {
+          id: 'b1',
+          effective_month: '2026-12',
+          category_budget_items: [{ category_id: 'c1', limit_cents: 10000 }],
+        },
+      ],
+      error: null,
+    })
+    fromMock.mockReturnValueOnce({ select: () => ({ order: orderMock }) })
+
+    const budgets = await listCategoryBudgets()
+    expect(fromMock).toHaveBeenCalledWith('category_budgets')
+    expect(budgets).toEqual([
+      { id: 'b1', effective_month: '2026-12', limitsByCategoryId: { c1: 10000 } },
+    ])
+
+    const budgetSingle = vi.fn().mockResolvedValue({
+      data: { id: 'b1', effective_month: '2026-12' },
+      error: null,
+    })
+    fromMock.mockReturnValueOnce({
+      upsert: () => ({ select: () => ({ single: budgetSingle }) }),
+    })
+    const itemsUpsert = vi.fn().mockResolvedValue({ error: null })
+    fromMock.mockReturnValueOnce({ upsert: itemsUpsert })
+
+    const saved = await saveCategoryBudgetSnapshot('2026-12', { c1: 10000, c2: 0 })
+    expect(saved).toEqual({
+      id: 'b1',
+      effective_month: '2026-12',
+      limitsByCategoryId: { c1: 10000, c2: 0 },
+    })
+    expect(itemsUpsert).toHaveBeenCalledWith(
+      [
+        { budget_id: 'b1', category_id: 'c1', limit_cents: 10000 },
+        { budget_id: 'b1', category_id: 'c2', limit_cents: 0 },
+      ],
+      { onConflict: 'budget_id,category_id' },
+    )
+
+    const deleteEq = vi.fn().mockResolvedValue({ error: null })
+    fromMock.mockReturnValueOnce({ delete: () => ({ eq: deleteEq }) })
+    await expect(deleteCategoryBudgetSnapshot('b1')).resolves.toBeUndefined()
   })
 })

@@ -1,4 +1,4 @@
-import type { BucketId, Expense } from '@/types/database'
+import type { BucketId, Category, Expense } from '@/types/database'
 
 export interface BucketMeta {
   id: BucketId
@@ -85,6 +85,11 @@ export function formatMonthLabel(key: MonthKey): string {
   }).format(date)
 }
 
+export function formatMonthKey(key: MonthKey): string {
+  const mm = String(key.month).padStart(2, '0')
+  return `${key.year}-${mm}`
+}
+
 export function getMonthRange(key: MonthKey): MonthRange {
   const mm = String(key.month).padStart(2, '0')
   const lastDay = new Date(key.year, key.month, 0).getDate()
@@ -162,5 +167,92 @@ export function computeMonthlyBenchmarks(
     totalNetSpendCents,
     incomeDeltaCents,
     buckets,
+  }
+}
+
+export interface CategoryBudgetSnapshot {
+  id: string
+  effective_month: string // YYYY-MM
+  limitsByCategoryId: Record<string, number>
+}
+
+export interface CategoryBudgetRow {
+  categoryId: string
+  categoryName: string
+  limitCents: number
+  expenseCents: number
+  reimbursementCents: number
+  netCents: number
+  remainingCents: number
+}
+
+export interface CategoryBudgetComparison {
+  effectiveMonth: string
+  totalBudgetedCents: number
+  totalNetSpendCents: number
+  totalRemainingCents: number
+  rows: CategoryBudgetRow[]
+}
+
+export function resolveActiveBudget(
+  snapshots: CategoryBudgetSnapshot[],
+  key: MonthKey,
+): CategoryBudgetSnapshot | null {
+  const target = formatMonthKey(key)
+  let best: CategoryBudgetSnapshot | null = null
+  for (const snap of snapshots) {
+    if (snap.effective_month <= target) {
+      if (!best || snap.effective_month > best.effective_month) {
+        best = snap
+      }
+    }
+  }
+  return best
+}
+
+export function computeCategoryBudgetComparison(
+  transactions: Pick<Expense, 'type' | 'category_id' | 'amount_cents'>[],
+  categories: Pick<Category, 'id' | 'name'>[],
+  activeBudget: CategoryBudgetSnapshot,
+): CategoryBudgetComparison {
+  const expenseByCategory: Record<string, number> = {}
+  const reimbursementByCategory: Record<string, number> = {}
+
+  for (const tx of transactions) {
+    if (!tx.category_id) continue
+    if (tx.type === 'income') {
+      reimbursementByCategory[tx.category_id] =
+        (reimbursementByCategory[tx.category_id] ?? 0) + tx.amount_cents
+    } else {
+      expenseByCategory[tx.category_id] =
+        (expenseByCategory[tx.category_id] ?? 0) + tx.amount_cents
+    }
+  }
+
+  const rows: CategoryBudgetRow[] = categories.map((cat) => {
+    const limitCents = activeBudget.limitsByCategoryId[cat.id] ?? 0
+    const expenseCents = expenseByCategory[cat.id] ?? 0
+    const reimbursementCents = reimbursementByCategory[cat.id] ?? 0
+    const netCents = expenseCents - reimbursementCents
+    return {
+      categoryId: cat.id,
+      categoryName: cat.name,
+      limitCents,
+      expenseCents,
+      reimbursementCents,
+      netCents,
+      remainingCents: limitCents - netCents,
+    }
+  })
+
+  const totalBudgetedCents = rows.reduce((sum, r) => sum + r.limitCents, 0)
+  const totalNetSpendCents = rows.reduce((sum, r) => sum + r.netCents, 0)
+
+  return {
+    effectiveMonth: activeBudget.effective_month,
+    totalBudgetedCents,
+    totalNetSpendCents,
+    totalRemainingCents: totalBudgetedCents - totalNetSpendCents,
+    rows,
   }
 }

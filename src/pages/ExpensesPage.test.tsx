@@ -2,7 +2,9 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as allocationsLib from '@/lib/allocations'
+import { formatMonthKey, getCurrentMonthKey, shiftMonth } from '@/lib/budget'
 import * as categoriesLib from '@/lib/categories'
+import * as categoryBudgetsLib from '@/lib/categoryBudgets'
 import * as expensesLib from '@/lib/expenses'
 import ExpensesPage from './ExpensesPage'
 
@@ -22,6 +24,12 @@ vi.mock('@/lib/categories', () => ({
 vi.mock('@/lib/allocations', () => ({
   getBucketAllocations: vi.fn(),
   saveBucketAllocations: vi.fn(),
+}))
+
+vi.mock('@/lib/categoryBudgets', () => ({
+  listCategoryBudgets: vi.fn(),
+  saveCategoryBudgetSnapshot: vi.fn(),
+  deleteCategoryBudgetSnapshot: vi.fn(),
 }))
 
 // Radix Select polyfills for jsdom
@@ -53,6 +61,7 @@ describe('ExpensesPage', () => {
       fun: 30,
       future_you: 20,
     })
+    vi.mocked(categoryBudgetsLib.listCategoryBudgets).mockResolvedValue([])
   })
 
   it('renders monthly benchmarks with zero-income dash, navigates months, and supports income/expense CRUD', async () => {
@@ -247,5 +256,139 @@ describe('ExpensesPage', () => {
       .filter((el) => el.tagName === 'SPAN')
       .map((el) => el.textContent)
     expect(amounts).toEqual(['+$200.00', '+$100.00'])
+  })
+
+  it('compares monthly net spend against effective-dated category budget snapshots and supports toggling', async () => {
+    const user = userEvent.setup()
+    const currentKey = getCurrentMonthKey()
+    const prevKey = shiftMonth(currentKey, -1)
+    const twoMonthsAgoKey = shiftMonth(currentKey, -2)
+    const currentMonthStr = formatMonthKey(currentKey)
+    const prevMonthStr = formatMonthKey(prevKey)
+    const txDate = currentMonthIso('10')
+
+    vi.mocked(categoriesLib.listCategories).mockResolvedValue([
+      { id: 'ent', user_id: 'u1', name: 'Entertainment', created_at: '2026-01-01' },
+      { id: 'groc', user_id: 'u1', name: 'Groceries', created_at: '2026-01-01' },
+      { id: 'tv', user_id: 'u1', name: 'Television', created_at: '2026-01-01' },
+      { id: 'trav', user_id: 'u1', name: 'Travel', created_at: '2026-01-01' },
+    ])
+
+    vi.mocked(categoryBudgetsLib.listCategoryBudgets).mockResolvedValue([
+      {
+        id: 'b-curr',
+        effective_month: currentMonthStr,
+        limitsByCategoryId: { ent: 10_000, groc: 50_000, tv: 0, trav: 0 },
+      },
+      {
+        id: 'b-prev',
+        effective_month: prevMonthStr,
+        limitsByCategoryId: { ent: 20_000, groc: 50_000, tv: 0, trav: 0 },
+      },
+    ])
+
+    vi.mocked(expensesLib.listExpenses)
+      .mockResolvedValueOnce([
+        {
+          id: 'e1',
+          user_id: 'u1',
+          category_id: 'ent',
+          type: 'expense',
+          bucket: 'fun',
+          amount_cents: 17_500,
+          occurred_on: txDate,
+          note: 'Concert',
+          created_at: `${txDate}T10:00:00Z`,
+          updated_at: `${txDate}T10:00:00Z`,
+        },
+        {
+          id: 'e2',
+          user_id: 'u1',
+          category_id: 'groc',
+          type: 'expense',
+          bucket: 'needs',
+          amount_cents: 45_000,
+          occurred_on: txDate,
+          note: 'Market',
+          created_at: `${txDate}T11:00:00Z`,
+          updated_at: `${txDate}T11:00:00Z`,
+        },
+        {
+          id: 'e3',
+          user_id: 'u1',
+          category_id: 'groc',
+          type: 'income',
+          bucket: 'needs',
+          amount_cents: 10_000,
+          occurred_on: txDate,
+          note: 'Roommate split',
+          created_at: `${txDate}T12:00:00Z`,
+          updated_at: `${txDate}T12:00:00Z`,
+        },
+        {
+          id: 'e4',
+          user_id: 'u1',
+          category_id: 'trav',
+          type: 'expense',
+          bucket: 'fun',
+          amount_cents: 12_000,
+          occurred_on: txDate,
+          note: 'Train',
+          created_at: `${txDate}T13:00:00Z`,
+          updated_at: `${txDate}T13:00:00Z`,
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          id: 'e-prev',
+          user_id: 'u1',
+          category_id: 'ent',
+          type: 'expense',
+          bucket: 'fun',
+          amount_cents: 17_500,
+          occurred_on: `${prevMonthStr}-10`,
+          note: 'Concert',
+          created_at: `${prevMonthStr}-10T10:00:00Z`,
+          updated_at: `${prevMonthStr}-10T10:00:00Z`,
+        },
+      ])
+      .mockResolvedValueOnce([])
+
+    render(<ExpensesPage />)
+
+    // Current month uses currentMonthStr snapshot ($100 Entertainment -> $75.00 over)
+    await waitFor(() => {
+      expect(screen.getByText(`Effective ${currentMonthStr}`)).toBeInTheDocument()
+    })
+    expect(screen.getByText('$175.00 / $100.00')).toBeInTheDocument()
+    expect(screen.getByText('$75.00 over')).toBeInTheDocument()
+    // Groceries net spend: $450 - $100 = $350 / $500 -> $150.00 left
+    expect(screen.getByText('$350.00 / $500.00')).toBeInTheDocument()
+    expect(screen.getByText('$150.00 left')).toBeInTheDocument()
+    // Travel ($0 budget, $120 spend) is surfaced; Television ($0 budget, $0 spend) is hidden
+    expect(screen.getByText('$120.00 / $0.00')).toBeInTheDocument()
+    expect(screen.queryByText('Television')).not.toBeInTheDocument()
+
+    // Toggle collapse & expand
+    const toggleBtn = screen.getByRole('button', { name: 'Toggle category budget comparison' })
+    await user.click(toggleBtn)
+    expect(screen.queryByText('$175.00 / $100.00')).not.toBeInTheDocument()
+    await user.click(toggleBtn)
+    expect(screen.getByText('$175.00 / $100.00')).toBeInTheDocument()
+
+    // Navigate to previous month -> uses prevMonthStr snapshot ($200 Entertainment -> $25.00 left)
+    await user.click(screen.getByRole('button', { name: 'Previous month' }))
+    await waitFor(() => {
+      expect(screen.getByText(`Effective ${prevMonthStr}`)).toBeInTheDocument()
+    })
+    expect(screen.getByText('$175.00 / $200.00')).toBeInTheDocument()
+    expect(screen.getByText('$25.00 left')).toBeInTheDocument()
+
+    // Navigate to two months ago (before any snapshot) -> no category budget comparison shown
+    await user.click(screen.getByRole('button', { name: 'Previous month' }))
+    await waitFor(() => {
+      expect(screen.queryByText('Category budget')).not.toBeInTheDocument()
+    })
+    expect(formatMonthKey(twoMonthsAgoKey)).toBeDefined()
   })
 })

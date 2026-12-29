@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { ChevronLeft, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Pencil, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -23,6 +23,8 @@ import { getBucketAllocations } from '@/lib/allocations'
 import {
   BUCKETS,
   type BucketAllocations,
+  type CategoryBudgetSnapshot,
+  computeCategoryBudgetComparison,
   computeMonthlyBenchmarks,
   DEFAULT_ALLOCATIONS,
   formatMonthLabel,
@@ -30,10 +32,12 @@ import {
   getCurrentMonthKey,
   getMonthRange,
   type MonthKey,
+  resolveActiveBudget,
   shiftMonth,
   sortTransactionsByRecentDate,
 } from '@/lib/budget'
 import { createCategory, listCategories } from '@/lib/categories'
+import { listCategoryBudgets } from '@/lib/categoryBudgets'
 import { centsToInputValue, formatCents, parseAmountToCents } from '@/lib/currency'
 import { createExpense, deleteExpense, listExpenses, updateExpense } from '@/lib/expenses'
 import type { BucketId, Category, Expense, TransactionType } from '@/types/database'
@@ -55,6 +59,8 @@ export default function ExpensesPage() {
   const [expenses, setExpenses] = React.useState<Expense[]>([])
   const [categories, setCategories] = React.useState<Category[]>([])
   const [allocations, setAllocations] = React.useState<BucketAllocations>(DEFAULT_ALLOCATIONS)
+  const [budgetSnapshots, setBudgetSnapshots] = React.useState<CategoryBudgetSnapshot[]>([])
+  const [showBudgetComparison, setShowBudgetComparison] = React.useState(true)
   const [loading, setLoading] = React.useState(true)
   const [loadError, setLoadError] = React.useState<string | null>(null)
 
@@ -77,14 +83,16 @@ export default function ExpensesPage() {
     setLoading(true)
     setLoadError(null)
     try {
-      const [expData, catData, allocData] = await Promise.all([
+      const [expData, catData, allocData, budgetData] = await Promise.all([
         listExpenses(monthRange),
         listCategories(),
         getBucketAllocations(),
+        listCategoryBudgets(),
       ])
       setExpenses(sortTransactionsByRecentDate(expData))
       setCategories(catData)
       setAllocations(allocData)
+      setBudgetSnapshots(budgetData)
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Failed to load transactions.')
     } finally {
@@ -103,6 +111,27 @@ export default function ExpensesPage() {
   const benchmarks = React.useMemo(
     () => computeMonthlyBenchmarks(expenses, allocations),
     [expenses, allocations],
+  )
+
+  const activeBudget = React.useMemo(
+    () => resolveActiveBudget(budgetSnapshots, monthKey),
+    [budgetSnapshots, monthKey],
+  )
+
+  const categoryComparison = React.useMemo(
+    () =>
+      activeBudget
+        ? computeCategoryBudgetComparison(expenses, categories, activeBudget)
+        : null,
+    [expenses, categories, activeBudget],
+  )
+
+  const visibleBudgetRows = React.useMemo(
+    () =>
+      categoryComparison
+        ? categoryComparison.rows.filter((r) => !(r.limitCents === 0 && r.netCents === 0))
+        : [],
+    [categoryComparison],
   )
 
   const openAddDialog = () => {
@@ -350,6 +379,122 @@ export default function ExpensesPage() {
           })}
         </div>
       </div>
+
+      {categoryComparison && (
+        <Card>
+          <CardHeader className="pb-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <CardTitle className="text-base font-medium">Category budget</CardTitle>
+                <p className="text-xs text-muted-foreground">
+                  Effective {categoryComparison.effectiveMonth}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                aria-expanded={showBudgetComparison}
+                aria-label="Toggle category budget comparison"
+                onClick={() => setShowBudgetComparison((prev) => !prev)}
+              >
+                {showBudgetComparison ? (
+                  <>
+                    <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                    <span>Hide</span>
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                    <span>Show</span>
+                  </>
+                )}
+              </Button>
+            </div>
+          </CardHeader>
+          {showBudgetComparison && (
+            <CardContent className="space-y-4">
+              <div className="flex flex-col gap-2 rounded-md border bg-muted/30 p-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 text-sm">
+                  <div>
+                    <span className="text-muted-foreground">Total Net Spend: </span>
+                    <span className="font-semibold">
+                      {formatCents(categoryComparison.totalNetSpendCents)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Total Budgeted: </span>
+                    <span className="font-semibold">
+                      {formatCents(categoryComparison.totalBudgetedCents)}
+                    </span>
+                  </div>
+                </div>
+                <span
+                  className={`inline-flex w-fit items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                    categoryComparison.totalRemainingCents >= 0
+                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                      : 'bg-destructive/15 text-destructive'
+                  }`}
+                >
+                  {categoryComparison.totalRemainingCents >= 0
+                    ? `${formatCents(categoryComparison.totalRemainingCents)} remaining`
+                    : `${formatCents(Math.abs(categoryComparison.totalRemainingCents))} over budget`}
+                </span>
+              </div>
+
+              {visibleBudgetRows.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  No budgeted categories or category spending for this month.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {visibleBudgetRows.map((row) => {
+                    const isOver = row.netCents > row.limitCents
+                    const pct =
+                      row.limitCents > 0
+                        ? Math.min(100, Math.max(0, (row.netCents / row.limitCents) * 100))
+                        : row.netCents > 0
+                          ? 100
+                          : 0
+
+                    return (
+                      <div key={row.categoryId} className="space-y-1">
+                        <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+                          <span className="font-medium">{row.categoryName}</span>
+                          <div className="flex items-baseline gap-3">
+                            <span>
+                              {formatCents(row.netCents)} / {formatCents(row.limitCents)}
+                            </span>
+                            <span
+                              className={`text-xs font-medium ${
+                                isOver
+                                  ? 'text-destructive'
+                                  : 'text-emerald-700 dark:text-emerald-300'
+                              }`}
+                            >
+                              {row.remainingCents >= 0
+                                ? `${formatCents(row.remainingCents)} left`
+                                : `${formatCents(Math.abs(row.remainingCents))} over`}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
+                          <div
+                            className={`h-full transition-all ${
+                              isOver ? 'bg-destructive' : 'bg-primary'
+                            }`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </CardContent>
+          )}
+        </Card>
+      )}
 
       <Card>
         <CardHeader className="pb-3">

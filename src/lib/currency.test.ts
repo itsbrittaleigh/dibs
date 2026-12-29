@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { centsToInputValue, formatCents, parseAmountToCents } from './currency'
+import {
+  centsToInputValue,
+  formatCents,
+  parseAmountToCents,
+  parseNonNegativeAmountToCents,
+} from './currency'
 
 describe('currency utilities', () => {
   it('formats cents as USD', () => {
@@ -27,5 +32,14 @@ describe('currency utilities', () => {
     expect(parseAmountToCents('-5.00')).toBeNull()
     expect(parseAmountToCents('abc')).toBeNull()
     expect(parseAmountToCents('12.345')).toBeNull()
+  })
+
+  it('parses zero and positive amounts in parseNonNegativeAmountToCents while rejecting negatives/invalid', () => {
+    expect(parseNonNegativeAmountToCents('0')).toBe(0)
+    expect(parseNonNegativeAmountToCents('$0.00')).toBe(0)
+    expect(parseNonNegativeAmountToCents('12.50')).toBe(1250)
+    expect(parseNonNegativeAmountToCents('')).toBeNull()
+    expect(parseNonNegativeAmountToCents('-1.00')).toBeNull()
+    expect(parseNonNegativeAmountToCents('abc')).toBeNull()
   })
 })

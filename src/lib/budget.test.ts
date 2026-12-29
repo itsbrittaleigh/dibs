@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   BUCKETS,
+  computeCategoryBudgetComparison,
   computeMonthlyBenchmarks,
   DEFAULT_ALLOCATIONS,
+  formatMonthKey,
   formatMonthLabel,
   getMonthRange,
+  resolveActiveBudget,
   shiftMonth,
   validateAllocations,
 } from './budget'
@@ -93,5 +96,51 @@ describe('budget utilities', () => {
     expect(result.totalIncomeCents).toBe(400_000)
     expect(result.totalNetSpendCents).toBe(0)
     expect(result.buckets[0].actualPct).toBeNull()
+  })
+
+  it('resolves active category budget snapshots by effective_month timeline', () => {
+    const snapshots = [
+      { id: 'b2', effective_month: '2026-12', limitsByCategoryId: { ent: 10_000 } },
+      { id: 'b1', effective_month: '2026-10', limitsByCategoryId: { ent: 20_000 } },
+    ]
+
+    expect(formatMonthKey({ year: 2026, month: 9 })).toBe('2026-09')
+    expect(resolveActiveBudget(snapshots, { year: 2026, month: 9 })).toBeNull()
+    expect(resolveActiveBudget(snapshots, { year: 2026, month: 10 })?.id).toBe('b1')
+    expect(resolveActiveBudget(snapshots, { year: 2026, month: 11 })?.id).toBe('b1')
+    expect(resolveActiveBudget(snapshots, { year: 2026, month: 12 })?.id).toBe('b2')
+    expect(resolveActiveBudget(snapshots, { year: 2027, month: 1 })?.id).toBe('b2')
+  })
+
+  it('computes category net spend with reimbursements and $0 defaults for new categories', () => {
+    const activeBudget = {
+      id: 'b1',
+      effective_month: '2026-10',
+      limitsByCategoryId: { groc: 50_000, ent: 20_000 },
+    }
+    const categories = [
+      { id: 'groc', name: 'Groceries' },
+      { id: 'ent', name: 'Entertainment' },
+      { id: 'child', name: 'Childcare' }, // added after snapshot
+    ]
+    const transactions = [
+      { type: 'expense' as const, category_id: 'groc', amount_cents: 45_000 },
+      { type: 'income' as const, category_id: 'groc', amount_cents: 10_000 },
+      { type: 'expense' as const, category_id: 'ent', amount_cents: 17_500 },
+      { type: 'income' as const, category_id: null, amount_cents: 400_000 },
+    ]
+
+    const comparison = computeCategoryBudgetComparison(transactions, categories, activeBudget)
+    expect(comparison.totalBudgetedCents).toBe(70_000)
+    expect(comparison.totalNetSpendCents).toBe(52_500)
+    expect(comparison.totalRemainingCents).toBe(17_500)
+
+    const groc = comparison.rows.find((r) => r.categoryId === 'groc')!
+    expect(groc.netCents).toBe(35_000)
+    expect(groc.remainingCents).toBe(15_000)
+
+    const child = comparison.rows.find((r) => r.categoryId === 'child')!
+    expect(child.limitCents).toBe(0)
+    expect(child.netCents).toBe(0)
   })
 })

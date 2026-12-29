@@ -96,6 +96,66 @@ export interface Database {
         }
         Relationships: []
       }
+      category_budgets: {
+        Row: {
+          id: string
+          user_id: string
+          effective_month: string
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          user_id?: string
+          effective_month: string
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          user_id?: string
+          effective_month?: string
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      category_budget_items: {
+        Row: {
+          id: string
+          budget_id: string
+          category_id: string
+          limit_cents: number
+        }
+        Insert: {
+          id?: string
+          budget_id: string
+          category_id: string
+          limit_cents?: number
+        }
+        Update: {
+          id?: string
+          budget_id?: string
+          category_id?: string
+          limit_cents?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'category_budget_items_budget_id_fkey'
+            columns: ['budget_id']
+            isOneToOne: false
+            referencedRelation: 'category_budgets'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'category_budget_items_category_id_fkey'
+            columns: ['category_id']
+            isOneToOne: false
+            referencedRelation: 'categories'
+            referencedColumns: ['id']
+          },
+        ]
+      }
     }
     Views: Record<string, never>
     Functions: Record<string, never>
@@ -107,3 +167,5 @@ export interface Database {
 export type Category = Database['public']['Tables']['categories']['Row']
 export type Expense = Database['public']['Tables']['expenses']['Row']
 export type BucketAllocation = Database['public']['Tables']['bucket_allocations']['Row']
+export type CategoryBudget = Database['public']['Tables']['category_budgets']['Row']
+export type CategoryBudgetItem = Database['public']['Tables']['category_budget_items']['Row']
