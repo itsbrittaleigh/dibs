@@ -1,4 +1,4 @@
-import type { BucketId, Category, Expense } from '@/types/database'
+import type { BucketId, Category, Expense, TransactionType } from '@/types/database'
 
 export interface BucketMeta {
   id: BucketId
@@ -59,6 +59,126 @@ export function sortTransactionsByRecentDate(transactions: Expense[]): Expense[]
     const dateCmp = b.occurred_on.localeCompare(a.occurred_on)
     if (dateCmp !== 0) return dateCmp
     return b.created_at.localeCompare(a.created_at)
+  })
+}
+
+export const UNCATEGORIZED_FILTER_KEY = '__uncategorized__'
+export const NO_BUCKET_FILTER_KEY = '__no_bucket__'
+
+export interface TransactionFilterState {
+  types: TransactionType[]
+  categoryIds: string[]
+  buckets: string[]
+  dateFrom: string
+  dateTo: string
+}
+
+export const DEFAULT_TRANSACTION_FILTERS: TransactionFilterState = {
+  types: [],
+  categoryIds: [],
+  buckets: [],
+  dateFrom: '',
+  dateTo: '',
+}
+
+export type TransactionSortField = 'date' | 'category' | 'bucket' | 'type'
+export type TransactionSortDirection = 'asc' | 'desc'
+
+export interface TransactionSortState {
+  field: TransactionSortField
+  direction: TransactionSortDirection
+}
+
+export const DEFAULT_TRANSACTION_SORT: TransactionSortState = {
+  field: 'date',
+  direction: 'desc',
+}
+
+export function hasActiveTransactionFilters(filters: TransactionFilterState): boolean {
+  return (
+    filters.types.length > 0 ||
+    filters.categoryIds.length > 0 ||
+    filters.buckets.length > 0 ||
+    filters.dateFrom !== '' ||
+    filters.dateTo !== ''
+  )
+}
+
+export function filterTransactions(
+  transactions: Expense[],
+  filters: TransactionFilterState,
+): Expense[] {
+  return transactions.filter((tx) => {
+    if (filters.types.length > 0 && !filters.types.includes(tx.type)) {
+      return false
+    }
+    if (filters.categoryIds.length > 0) {
+      const catKey = tx.category_id ?? UNCATEGORIZED_FILTER_KEY
+      if (!filters.categoryIds.includes(catKey)) {
+        return false
+      }
+    }
+    if (filters.buckets.length > 0) {
+      const bucketKey = tx.bucket ?? NO_BUCKET_FILTER_KEY
+      if (!filters.buckets.includes(bucketKey)) {
+        return false
+      }
+    }
+    if (filters.dateFrom && tx.occurred_on < filters.dateFrom) {
+      return false
+    }
+    if (filters.dateTo && tx.occurred_on > filters.dateTo) {
+      return false
+    }
+    return true
+  })
+}
+
+function compareRecentDateDesc(a: Expense, b: Expense): number {
+  const dateCmp = b.occurred_on.localeCompare(a.occurred_on)
+  if (dateCmp !== 0) return dateCmp
+  return b.created_at.localeCompare(a.created_at)
+}
+
+export function sortTransactions(
+  transactions: Expense[],
+  sort: TransactionSortState,
+  categoryMap: Map<string, string>,
+): Expense[] {
+  const dir = sort.direction === 'asc' ? 1 : -1
+
+  return [...transactions].sort((a, b) => {
+    if (sort.field === 'date') {
+      const dateCmp = a.occurred_on.localeCompare(b.occurred_on)
+      if (dateCmp !== 0) return dateCmp * dir
+      return a.created_at.localeCompare(b.created_at) * dir
+    }
+
+    if (sort.field === 'category') {
+      const aCat = a.category_id ? categoryMap.get(a.category_id) : undefined
+      const bCat = b.category_id ? categoryMap.get(b.category_id) : undefined
+      if (!aCat && !bCat) return compareRecentDateDesc(a, b)
+      if (!aCat) return 1
+      if (!bCat) return -1
+      const cmp = aCat.localeCompare(bCat)
+      if (cmp !== 0) return cmp * dir
+      return compareRecentDateDesc(a, b)
+    }
+
+    if (sort.field === 'bucket') {
+      const aBucket = a.bucket ? getBucketLabel(a.bucket) : undefined
+      const bBucket = b.bucket ? getBucketLabel(b.bucket) : undefined
+      if (!aBucket && !bBucket) return compareRecentDateDesc(a, b)
+      if (!aBucket) return 1
+      if (!bBucket) return -1
+      const cmp = aBucket.localeCompare(bBucket)
+      if (cmp !== 0) return cmp * dir
+      return compareRecentDateDesc(a, b)
+    }
+
+    const typeCmp = a.type.localeCompare(b.type)
+    if (typeCmp !== 0) return typeCmp * dir
+    return compareRecentDateDesc(a, b)
   })
 }
 

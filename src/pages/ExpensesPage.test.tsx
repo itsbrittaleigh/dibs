@@ -391,4 +391,141 @@ describe('ExpensesPage', () => {
     })
     expect(formatMonthKey(twoMonthsAgoKey)).toBeDefined()
   })
+
+  it('supports client-side multi-select filtering, date range filtering, sorting, empty-match clearing, and month-switch reset without altering benchmarks', async () => {
+    const user = userEvent.setup()
+    const d01 = currentMonthIso('01')
+    const d10 = currentMonthIso('10')
+    const d15 = currentMonthIso('15')
+    const d20 = currentMonthIso('20')
+
+    vi.mocked(categoriesLib.listCategories).mockResolvedValue([
+      { id: 'c-groc', user_id: 'u1', name: 'Groceries', created_at: '2026-01-01' },
+      { id: 'c-rest', user_id: 'u1', name: 'Restaurants', created_at: '2026-01-01' },
+      { id: 'c-trav', user_id: 'u1', name: 'Travel', created_at: '2026-01-01' },
+    ])
+
+    vi.mocked(expensesLib.listExpenses).mockResolvedValue([
+      {
+        id: 'tx-income',
+        user_id: 'u1',
+        type: 'income',
+        bucket: null,
+        category_id: null,
+        amount_cents: 250_000,
+        occurred_on: d01,
+        note: 'Paycheck',
+        created_at: `${d01}T09:00:00Z`,
+        updated_at: `${d01}T09:00:00Z`,
+      },
+      {
+        id: 'tx-groc',
+        user_id: 'u1',
+        type: 'expense',
+        bucket: 'needs',
+        category_id: 'c-groc',
+        amount_cents: 4500,
+        occurred_on: d10,
+        note: 'Supermarket',
+        created_at: `${d10}T10:00:00Z`,
+        updated_at: `${d10}T10:00:00Z`,
+      },
+      {
+        id: 'tx-rest',
+        user_id: 'u1',
+        type: 'expense',
+        bucket: 'fun',
+        category_id: 'c-rest',
+        amount_cents: 3200,
+        occurred_on: d15,
+        note: 'Dinner',
+        created_at: `${d15}T19:00:00Z`,
+        updated_at: `${d15}T19:00:00Z`,
+      },
+      {
+        id: 'tx-trav',
+        user_id: 'u1',
+        type: 'income',
+        bucket: 'fun',
+        category_id: 'c-trav',
+        amount_cents: 5000,
+        occurred_on: d20,
+        note: 'Refund',
+        created_at: `${d20}T12:00:00Z`,
+        updated_at: `${d20}T12:00:00Z`,
+      },
+    ])
+
+    render(<ExpensesPage />)
+
+    await waitFor(() => {
+      expect(screen.getByText('4 total')).toBeInTheDocument()
+    })
+
+    // Filter and sort fields are hidden by default behind icon buttons
+    expect(screen.queryByRole('button', { name: /^Category/i })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Sort transactions by')).not.toBeInTheDocument()
+
+    // Open filter fields
+    await user.click(screen.getByRole('button', { name: 'Toggle transaction filters' }))
+
+    // Multi-select Category: Groceries + Uncategorized
+    await user.click(screen.getByRole('button', { name: /^Category/i }))
+    await user.click(screen.getByRole('menuitemcheckbox', { name: 'Groceries' }))
+    await user.click(screen.getByRole('menuitemcheckbox', { name: 'Uncategorized' }))
+    await user.keyboard('{Escape}')
+
+    expect(screen.getByText('Showing 2 of 4')).toBeInTheDocument()
+    expect(screen.getByText('— Supermarket')).toBeInTheDocument()
+    expect(screen.getByText('— Paycheck')).toBeInTheDocument()
+    expect(screen.queryByText('— Dinner')).not.toBeInTheDocument()
+
+    // Monthly benchmarks remain full-month: Income $2,500.00, Net Spend $27.00 ($45 + $32 - $50)
+    expect(screen.getByText('$2,500.00')).toBeInTheDocument()
+    expect(screen.getByText('$27.00')).toBeInTheDocument()
+
+    // Narrow with Date From to exclude Paycheck (d01) -> only Supermarket (d10) remains
+    await user.type(screen.getByLabelText('From'), d10)
+    expect(screen.getByText('Showing 1 of 4')).toBeInTheDocument()
+    expect(screen.queryByText('— Paycheck')).not.toBeInTheDocument()
+
+    // Add Bucket filter = Fun -> conflicts with Groceries (Needs) -> filtered empty state
+    await user.click(screen.getByRole('button', { name: /^Bucket/i }))
+    await user.click(screen.getByRole('menuitemcheckbox', { name: 'Fun' }))
+    await user.keyboard('{Escape}')
+
+    expect(screen.getByText('No transactions match your filters.')).toBeInTheDocument()
+
+    // Clear filters from empty state restores all 4 transactions
+    const clearButtons = screen.getAllByRole('button', { name: 'Clear filters' })
+    await user.click(clearButtons[clearButtons.length - 1])
+    expect(screen.getByText('4 total')).toBeInTheDocument()
+
+    // Open sort fields and sort by Category ascending -> Groceries, Restaurants, Travel, Income (Uncategorized last)
+    await user.click(screen.getByRole('button', { name: 'Toggle transaction sorting' }))
+    await user.click(screen.getByLabelText('Sort transactions by'))
+    await user.click(screen.getByRole('option', { name: 'Category' }))
+    await user.click(screen.getByRole('button', { name: 'Sort descending' })) // toggles to Asc
+
+    const listItems = screen.getAllByRole('listitem')
+    expect(listItems[0]).toHaveTextContent('Groceries')
+    expect(listItems[1]).toHaveTextContent('Restaurants')
+    expect(listItems[2]).toHaveTextContent('Travel')
+    expect(listItems[3]).toHaveTextContent('Income')
+
+    // Apply Type filter = Expense, then switch month -> both filters and sort reset
+    await user.click(screen.getByRole('button', { name: 'Toggle transaction filters' }))
+    await user.click(screen.getByRole('button', { name: /^Type/i }))
+    await user.click(screen.getByRole('menuitemcheckbox', { name: 'Expense' }))
+    await user.keyboard('{Escape}')
+    expect(screen.getByText('Showing 2 of 4')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Previous month' }))
+    await waitFor(() => {
+      expect(screen.getByText('4 total')).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole('button', { name: 'Toggle transaction sorting' }))
+    expect(screen.getByLabelText('Sort transactions by')).toHaveTextContent('Date')
+    expect(screen.getByRole('button', { name: 'Sort descending' })).toBeInTheDocument()
+  })
 })

@@ -4,13 +4,19 @@ import {
   computeCategoryBudgetComparison,
   computeMonthlyBenchmarks,
   DEFAULT_ALLOCATIONS,
+  DEFAULT_TRANSACTION_FILTERS,
+  filterTransactions,
   formatMonthKey,
   formatMonthLabel,
   getMonthRange,
+  NO_BUCKET_FILTER_KEY,
   resolveActiveBudget,
   shiftMonth,
+  sortTransactions,
+  UNCATEGORIZED_FILTER_KEY,
   validateAllocations,
 } from './budget'
+import type { Expense } from '@/types/database'
 
 describe('budget utilities', () => {
   it('defines the three immutable buckets and 50/30/20 defaults', () => {
@@ -142,5 +148,159 @@ describe('budget utilities', () => {
     const child = comparison.rows.find((r) => r.categoryId === 'child')!
     expect(child.limitCents).toBe(0)
     expect(child.netCents).toBe(0)
+  })
+})
+
+describe('transaction filtering and sorting', () => {
+  const sampleTransactions: Expense[] = [
+    {
+      id: 't1',
+      user_id: 'u1',
+      type: 'expense',
+      bucket: 'needs',
+      category_id: 'groc',
+      amount_cents: 4500,
+      occurred_on: '2026-12-10',
+      note: 'Supermarket',
+      created_at: '2026-12-10T10:00:00Z',
+      updated_at: '2026-12-10T10:00:00Z',
+    },
+    {
+      id: 't2',
+      user_id: 'u1',
+      type: 'expense',
+      bucket: 'fun',
+      category_id: 'rest',
+      amount_cents: 3200,
+      occurred_on: '2026-12-15',
+      note: 'Dinner',
+      created_at: '2026-12-15T19:00:00Z',
+      updated_at: '2026-12-15T19:00:00Z',
+    },
+    {
+      id: 't3',
+      user_id: 'u1',
+      type: 'income',
+      bucket: null,
+      category_id: null,
+      amount_cents: 250_000,
+      occurred_on: '2026-12-01',
+      note: 'Paycheck',
+      created_at: '2026-12-01T09:00:00Z',
+      updated_at: '2026-12-01T09:00:00Z',
+    },
+    {
+      id: 't4',
+      user_id: 'u1',
+      type: 'income',
+      bucket: 'fun',
+      category_id: 'trav',
+      amount_cents: 5000,
+      occurred_on: '2026-12-20',
+      note: 'Flight refund',
+      created_at: '2026-12-20T12:00:00Z',
+      updated_at: '2026-12-20T12:00:00Z',
+    },
+    {
+      id: 't5',
+      user_id: 'u1',
+      type: 'expense',
+      bucket: 'future_you',
+      category_id: 'groc',
+      amount_cents: 1000,
+      occurred_on: '2026-12-22',
+      note: 'Bulk pantry',
+      created_at: '2026-12-22T08:00:00Z',
+      updated_at: '2026-12-22T08:00:00Z',
+    },
+  ]
+
+  const categoryMap = new Map([
+    ['groc', 'Groceries'],
+    ['rest', 'Restaurants'],
+    ['trav', 'Travel'],
+  ])
+
+  it('filters by multi-select category, bucket, and type with AND across fields and OR within fields', () => {
+    const filtered = filterTransactions(sampleTransactions, {
+      ...DEFAULT_TRANSACTION_FILTERS,
+      types: ['expense'],
+      categoryIds: ['groc', 'rest'],
+      buckets: ['needs', 'fun'],
+    })
+
+    expect(filtered.map((t) => t.id)).toEqual(['t1', 't2'])
+  })
+
+  it('supports filtering for uncategorized and unbucketed transactions', () => {
+    const uncategorized = filterTransactions(sampleTransactions, {
+      ...DEFAULT_TRANSACTION_FILTERS,
+      categoryIds: [UNCATEGORIZED_FILTER_KEY],
+    })
+    expect(uncategorized.map((t) => t.id)).toEqual(['t3'])
+
+    const noBucketOrNeeds = filterTransactions(sampleTransactions, {
+      ...DEFAULT_TRANSACTION_FILTERS,
+      buckets: [NO_BUCKET_FILTER_KEY, 'needs'],
+    })
+    expect(noBucketOrNeeds.map((t) => t.id)).toEqual(['t1', 't3'])
+  })
+
+  it('filters by inclusive From and To date bounds', () => {
+    const bounded = filterTransactions(sampleTransactions, {
+      ...DEFAULT_TRANSACTION_FILTERS,
+      dateFrom: '2026-12-10',
+      dateTo: '2026-12-20',
+    })
+    expect(bounded.map((t) => t.id)).toEqual(['t1', 't2', 't4'])
+
+    const singleDay = filterTransactions(sampleTransactions, {
+      ...DEFAULT_TRANSACTION_FILTERS,
+      dateFrom: '2026-12-15',
+      dateTo: '2026-12-15',
+    })
+    expect(singleDay.map((t) => t.id)).toEqual(['t2'])
+  })
+
+  it('sorts by date descending and ascending with created_at tie-breaker', () => {
+    const desc = sortTransactions(sampleTransactions, { field: 'date', direction: 'desc' }, categoryMap)
+    expect(desc.map((t) => t.id)).toEqual(['t5', 't4', 't2', 't1', 't3'])
+
+    const asc = sortTransactions(sampleTransactions, { field: 'date', direction: 'asc' }, categoryMap)
+    expect(asc.map((t) => t.id)).toEqual(['t3', 't1', 't2', 't4', 't5'])
+  })
+
+  it('sorts by category, bucket, and type placing null values last and breaking ties by recent date', () => {
+    const byCatAsc = sortTransactions(
+      sampleTransactions,
+      { field: 'category', direction: 'asc' },
+      categoryMap,
+    )
+    // Groceries (t5 Dec 22, t1 Dec 10), Restaurants (t2), Travel (t4), Uncategorized (t3)
+    expect(byCatAsc.map((t) => t.id)).toEqual(['t5', 't1', 't2', 't4', 't3'])
+
+    const byCatDesc = sortTransactions(
+      sampleTransactions,
+      { field: 'category', direction: 'desc' },
+      categoryMap,
+    )
+    // Travel (t4), Restaurants (t2), Groceries (t5 Dec 22, t1 Dec 10), Uncategorized (t3 still last)
+    expect(byCatDesc.map((t) => t.id)).toEqual(['t4', 't2', 't5', 't1', 't3'])
+
+    const byBucketAsc = sortTransactions(
+      sampleTransactions,
+      { field: 'bucket', direction: 'asc' },
+      categoryMap,
+    )
+    // Fun (t4 Dec 20, t2 Dec 15), Future you (t5), Needs (t1), No bucket (t3)
+    expect(byBucketAsc.map((t) => t.id)).toEqual(['t4', 't2', 't5', 't1', 't3'])
+
+    const byTypeDesc = sortTransactions(
+      sampleTransactions,
+      { field: 'type', direction: 'desc' },
+      categoryMap,
+    )
+    // income (t4 Dec 20, t3 Dec 01), expense (t5 Dec 22, t2 Dec 15, t1 Dec 10)
+    expect(byTypeDesc.map((t) => t.id)).toEqual(['t4', 't3', 't5', 't2', 't1'])
   })
 })

@@ -1,5 +1,17 @@
 import * as React from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Pencil, Plus, Trash2 } from 'lucide-react'
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Filter,
+  Pencil,
+  Plus,
+  Trash2,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -10,6 +22,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -27,14 +45,24 @@ import {
   computeCategoryBudgetComparison,
   computeMonthlyBenchmarks,
   DEFAULT_ALLOCATIONS,
+  DEFAULT_TRANSACTION_FILTERS,
+  DEFAULT_TRANSACTION_SORT,
+  filterTransactions,
   formatMonthLabel,
   getBucketLabel,
   getCurrentMonthKey,
   getMonthRange,
+  hasActiveTransactionFilters,
   type MonthKey,
+  NO_BUCKET_FILTER_KEY,
   resolveActiveBudget,
   shiftMonth,
+  sortTransactions,
   sortTransactionsByRecentDate,
+  type TransactionFilterState,
+  type TransactionSortField,
+  type TransactionSortState,
+  UNCATEGORIZED_FILTER_KEY,
 } from '@/lib/budget'
 import { createCategory, listCategories } from '@/lib/categories'
 import { listCategoryBudgets } from '@/lib/categoryBudgets'
@@ -61,6 +89,12 @@ export default function ExpensesPage() {
   const [allocations, setAllocations] = React.useState<BucketAllocations>(DEFAULT_ALLOCATIONS)
   const [budgetSnapshots, setBudgetSnapshots] = React.useState<CategoryBudgetSnapshot[]>([])
   const [showBudgetComparison, setShowBudgetComparison] = React.useState(true)
+  const [showFilters, setShowFilters] = React.useState(false)
+  const [showSort, setShowSort] = React.useState(false)
+  const filterPopoverRef = React.useRef<HTMLDivElement>(null)
+  const sortPopoverRef = React.useRef<HTMLDivElement>(null)
+  const [filters, setFilters] = React.useState<TransactionFilterState>(DEFAULT_TRANSACTION_FILTERS)
+  const [sort, setSort] = React.useState<TransactionSortState>(DEFAULT_TRANSACTION_SORT)
   const [loading, setLoading] = React.useState(true)
   const [loadError, setLoadError] = React.useState<string | null>(null)
 
@@ -104,6 +138,38 @@ export default function ExpensesPage() {
     refreshData()
   }, [refreshData])
 
+  React.useEffect(() => {
+    if (!showFilters && !showSort) return
+
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null
+      if (!target) return
+      if (target.closest('[data-radix-popper-content-wrapper]')) return
+
+      if (showFilters && filterPopoverRef.current && !filterPopoverRef.current.contains(target)) {
+        setShowFilters(false)
+      }
+      if (showSort && sortPopoverRef.current && !sortPopoverRef.current.contains(target)) {
+        setShowSort(false)
+      }
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        if (document.querySelector('[data-radix-popper-content-wrapper]')) return
+        setShowFilters(false)
+        setShowSort(false)
+      }
+    }
+
+    document.addEventListener('mousedown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [showFilters, showSort])
+
   const categoryMap = React.useMemo(() => {
     return new Map(categories.map((c) => [c.id, c.name]))
   }, [categories])
@@ -133,6 +199,39 @@ export default function ExpensesPage() {
         : [],
     [categoryComparison],
   )
+
+  const filtersActive = React.useMemo(() => hasActiveTransactionFilters(filters), [filters])
+  const isCustomSort =
+    sort.field !== DEFAULT_TRANSACTION_SORT.field ||
+    sort.direction !== DEFAULT_TRANSACTION_SORT.direction
+
+  const filteredAndSortedExpenses = React.useMemo(
+    () => sortTransactions(filterTransactions(expenses, filters), sort, categoryMap),
+    [expenses, filters, sort, categoryMap],
+  )
+
+  const handleShiftMonth = (delta: number) => {
+    setMonthKey((prev) => shiftMonth(prev, delta))
+    setFilters(DEFAULT_TRANSACTION_FILTERS)
+    setSort(DEFAULT_TRANSACTION_SORT)
+  }
+
+  const toggleFilterValue = <T extends string>(
+    field: 'types' | 'categoryIds' | 'buckets',
+    value: T,
+  ) => {
+    setFilters((prev) => {
+      const current = prev[field] as T[]
+      const next = current.includes(value)
+        ? current.filter((item) => item !== value)
+        : [...current, value]
+      return { ...prev, [field]: next }
+    })
+  }
+
+  const clearFilters = () => {
+    setFilters(DEFAULT_TRANSACTION_FILTERS)
+  }
 
   const openAddDialog = () => {
     setEditingExpense(null)
@@ -262,7 +361,7 @@ export default function ExpensesPage() {
             variant="outline"
             size="icon"
             aria-label="Previous month"
-            onClick={() => setMonthKey((prev) => shiftMonth(prev, -1))}
+            onClick={() => handleShiftMonth(-1)}
           >
             <ChevronLeft className="h-4 w-4" aria-hidden="true" />
           </Button>
@@ -276,7 +375,7 @@ export default function ExpensesPage() {
             variant="outline"
             size="icon"
             aria-label="Next month"
-            onClick={() => setMonthKey((prev) => shiftMonth(prev, 1))}
+            onClick={() => handleShiftMonth(1)}
           >
             <ChevronRight className="h-4 w-4" aria-hidden="true" />
           </Button>
@@ -498,7 +597,269 @@ export default function ExpensesPage() {
 
       <Card>
         <CardHeader className="pb-3">
-          <CardTitle className="text-base font-medium">Transactions</CardTitle>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-baseline gap-2">
+              <CardTitle className="text-base font-medium">Transactions</CardTitle>
+              {!loading && expenses.length > 0 && (
+                <span className="text-xs text-muted-foreground">
+                  {filtersActive
+                    ? `Showing ${filteredAndSortedExpenses.length} of ${expenses.length}`
+                    : `${expenses.length} total`}
+                </span>
+              )}
+            </div>
+            {!loading && expenses.length > 0 && (
+              <div className="flex items-center gap-1.5">
+                {filtersActive && (
+                  <Button type="button" variant="ghost" size="sm" onClick={clearFilters}>
+                    Clear filters
+                  </Button>
+                )}
+                <div ref={filterPopoverRef} className="relative">
+                  <Button
+                    type="button"
+                    variant={showFilters || filtersActive ? 'secondary' : 'outline'}
+                    size="icon"
+                    aria-label="Toggle transaction filters"
+                    aria-expanded={showFilters}
+                    onClick={() => {
+                      setShowFilters((prev) => !prev)
+                      setShowSort(false)
+                    }}
+                  >
+                    <Filter className="h-4 w-4" aria-hidden="true" />
+                  </Button>
+
+                  {showFilters && (
+                    <div
+                      role="region"
+                      aria-label="Transaction filters"
+                      className="absolute right-0 top-full z-50 mt-2 w-72 rounded-md border bg-popover p-3 text-popover-foreground shadow-md sm:w-80"
+                    >
+                      <div className="flex flex-col gap-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button type="button" variant="outline" size="sm">
+                                <span>
+                                  Type{filters.types.length > 0 ? ` (${filters.types.length})` : ''}
+                                </span>
+                                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="start">
+                              <DropdownMenuCheckboxItem
+                                checked={filters.types.includes('expense')}
+                                onSelect={(e) => e.preventDefault()}
+                                onCheckedChange={() => toggleFilterValue('types', 'expense')}
+                              >
+                                Expense
+                              </DropdownMenuCheckboxItem>
+                              <DropdownMenuCheckboxItem
+                                checked={filters.types.includes('income')}
+                                onSelect={(e) => e.preventDefault()}
+                                onCheckedChange={() => toggleFilterValue('types', 'income')}
+                              >
+                                Income
+                              </DropdownMenuCheckboxItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button type="button" variant="outline" size="sm">
+                                <span>
+                                  Category
+                                  {filters.categoryIds.length > 0
+                                    ? ` (${filters.categoryIds.length})`
+                                    : ''}
+                                </span>
+                                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="start" className="max-h-64 overflow-y-auto">
+                              {categories.map((cat) => (
+                                <DropdownMenuCheckboxItem
+                                  key={cat.id}
+                                  checked={filters.categoryIds.includes(cat.id)}
+                                  onSelect={(e) => e.preventDefault()}
+                                  onCheckedChange={() => toggleFilterValue('categoryIds', cat.id)}
+                                >
+                                  {cat.name}
+                                </DropdownMenuCheckboxItem>
+                              ))}
+                              <DropdownMenuCheckboxItem
+                                checked={filters.categoryIds.includes(UNCATEGORIZED_FILTER_KEY)}
+                                onSelect={(e) => e.preventDefault()}
+                                onCheckedChange={() =>
+                                  toggleFilterValue('categoryIds', UNCATEGORIZED_FILTER_KEY)
+                                }
+                              >
+                                Uncategorized
+                              </DropdownMenuCheckboxItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button type="button" variant="outline" size="sm">
+                                <span>
+                                  Bucket
+                                  {filters.buckets.length > 0 ? ` (${filters.buckets.length})` : ''}
+                                </span>
+                                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="start">
+                              {BUCKETS.map((bucket) => (
+                                <DropdownMenuCheckboxItem
+                                  key={bucket.id}
+                                  checked={filters.buckets.includes(bucket.id)}
+                                  onSelect={(e) => e.preventDefault()}
+                                  onCheckedChange={() => toggleFilterValue('buckets', bucket.id)}
+                                >
+                                  {bucket.label}
+                                </DropdownMenuCheckboxItem>
+                              ))}
+                              <DropdownMenuCheckboxItem
+                                checked={filters.buckets.includes(NO_BUCKET_FILTER_KEY)}
+                                onSelect={(e) => e.preventDefault()}
+                                onCheckedChange={() =>
+                                  toggleFilterValue('buckets', NO_BUCKET_FILTER_KEY)
+                                }
+                              >
+                                No bucket
+                              </DropdownMenuCheckboxItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </div>
+
+                        <div className="flex flex-col gap-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <Label
+                              htmlFor="filter-date-from"
+                              className="text-xs text-muted-foreground"
+                            >
+                              From
+                            </Label>
+                            <Input
+                              id="filter-date-from"
+                              type="date"
+                              min={monthRange.startDate}
+                              max={monthRange.endDate}
+                              value={filters.dateFrom}
+                              onChange={(e) =>
+                                setFilters((prev) => ({ ...prev, dateFrom: e.target.value }))
+                              }
+                              className="h-8 w-auto text-xs"
+                            />
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <Label
+                              htmlFor="filter-date-to"
+                              className="text-xs text-muted-foreground"
+                            >
+                              To
+                            </Label>
+                            <Input
+                              id="filter-date-to"
+                              type="date"
+                              min={monthRange.startDate}
+                              max={monthRange.endDate}
+                              value={filters.dateTo}
+                              onChange={(e) =>
+                                setFilters((prev) => ({ ...prev, dateTo: e.target.value }))
+                              }
+                              className="h-8 w-auto text-xs"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div ref={sortPopoverRef} className="relative">
+                  <Button
+                    type="button"
+                    variant={showSort || isCustomSort ? 'secondary' : 'outline'}
+                    size="icon"
+                    aria-label="Toggle transaction sorting"
+                    aria-expanded={showSort}
+                    onClick={() => {
+                      setShowSort((prev) => !prev)
+                      setShowFilters(false)
+                    }}
+                  >
+                    <ArrowUpDown className="h-4 w-4" aria-hidden="true" />
+                  </Button>
+
+                  {showSort && (
+                    <div
+                      role="region"
+                      aria-label="Transaction sorting"
+                      className="absolute right-0 top-full z-50 mt-2 w-60 rounded-md border bg-popover p-3 text-popover-foreground shadow-md"
+                    >
+                      <div className="flex items-center gap-2">
+                        <Label
+                          htmlFor="sort-transactions-by"
+                          className="shrink-0 text-xs text-muted-foreground"
+                        >
+                          Sort by
+                        </Label>
+                        <Select
+                          value={sort.field}
+                          onValueChange={(value) =>
+                            setSort((prev) => ({ ...prev, field: value as TransactionSortField }))
+                          }
+                        >
+                          <SelectTrigger
+                            id="sort-transactions-by"
+                            aria-label="Sort transactions by"
+                            className="h-8 flex-1 text-xs"
+                          >
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="date">Date</SelectItem>
+                            <SelectItem value="category">Category</SelectItem>
+                            <SelectItem value="bucket">Bucket</SelectItem>
+                            <SelectItem value="type">Type</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          aria-label={
+                            sort.direction === 'desc' ? 'Sort descending' : 'Sort ascending'
+                          }
+                          onClick={() =>
+                            setSort((prev) => ({
+                              ...prev,
+                              direction: prev.direction === 'desc' ? 'asc' : 'desc',
+                            }))
+                          }
+                        >
+                          {sort.direction === 'desc' ? (
+                            <>
+                              <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Desc</span>
+                            </>
+                          ) : (
+                            <>
+                              <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Asc</span>
+                            </>
+                          )}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         </CardHeader>
         <CardContent>
           {loading ? (
@@ -515,9 +876,18 @@ export default function ExpensesPage() {
                 Add your first transaction
               </Button>
             </div>
+          ) : filteredAndSortedExpenses.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-3 py-10 text-center">
+              <p className="text-sm text-muted-foreground">
+                No transactions match your filters.
+              </p>
+              <Button type="button" variant="outline" size="sm" onClick={clearFilters}>
+                Clear filters
+              </Button>
+            </div>
           ) : (
             <ul className="divide-y">
-              {expenses.map((expense) => {
+              {filteredAndSortedExpenses.map((expense) => {
                 const categoryName = expense.category_id
                   ? categoryMap.get(expense.category_id)
                   : undefined
