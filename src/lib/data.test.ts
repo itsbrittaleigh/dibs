@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createCategory, listCategories } from './categories'
+import { getBucketAllocations, saveBucketAllocations } from './allocations'
+import { createCategory, deleteCategory, listCategories } from './categories'
 import { createExpense, deleteExpense, listExpenses, updateExpense } from './expenses'
 
 const { fromMock } = vi.hoisted(() => ({
@@ -12,7 +13,7 @@ vi.mock('@/lib/supabase', () => ({
   },
 }))
 
-describe('categories & expenses services', () => {
+describe('categories, allocations & expenses services', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
@@ -44,43 +45,88 @@ describe('categories & expenses services', () => {
     )
   })
 
-  it('lists, creates, updates, and deletes expenses', async () => {
-    const secondOrder = vi.fn().mockResolvedValue({
-      data: [{ id: 'e1', amount_cents: 1250 }],
+  it('deletes unused categories and maps foreign key error 23503 to an in-use message', async () => {
+    const eqSuccess = vi.fn().mockResolvedValue({ error: null })
+    fromMock.mockReturnValueOnce({ delete: () => ({ eq: eqSuccess }) })
+    await expect(deleteCategory('c1')).resolves.toBeUndefined()
+
+    const eqInUse = vi.fn().mockResolvedValue({
+      error: { code: '23503', message: 'violates foreign key constraint' },
+    })
+    fromMock.mockReturnValueOnce({ delete: () => ({ eq: eqInUse }) })
+    await expect(deleteCategory('c2')).rejects.toThrow(
+      'This category is used by existing transactions and cannot be deleted.',
+    )
+  })
+
+  it('returns default allocations when none exist and upserts custom allocations', async () => {
+    const maybeSingleMock = vi.fn().mockResolvedValue({ data: null, error: null })
+    fromMock.mockReturnValueOnce({ select: () => ({ maybeSingle: maybeSingleMock }) })
+
+    const defaults = await getBucketAllocations()
+    expect(defaults).toEqual({ needs: 50, fun: 30, future_you: 20 })
+
+    const singleMock = vi.fn().mockResolvedValue({
+      data: { needs_pct: 60, fun_pct: 20, future_you_pct: 20 },
       error: null,
     })
+    fromMock.mockReturnValueOnce({
+      upsert: () => ({ select: () => ({ single: singleMock }) }),
+    })
+
+    const saved = await saveBucketAllocations({ needs: 60, fun: 20, future_you: 20 })
+    expect(saved).toEqual({ needs: 60, fun: 20, future_you: 20 })
+
+    await expect(
+      saveBucketAllocations({ needs: 60, fun: 30, future_you: 20 }),
+    ).rejects.toThrow(/sum to 100%/i)
+  })
+
+  it('lists (with optional month range), creates, updates, and deletes transactions', async () => {
+    const lteMock = vi.fn().mockResolvedValue({
+      data: [{ id: 'e1', type: 'expense', bucket: 'needs', amount_cents: 1250 }],
+      error: null,
+    })
+    const gteMock = vi.fn().mockReturnValue({ lte: lteMock })
+    const secondOrder = vi.fn().mockReturnValue({ gte: gteMock })
     const firstOrder = vi.fn().mockReturnValue({ order: secondOrder })
     fromMock.mockReturnValueOnce({ select: () => ({ order: firstOrder }) })
 
-    const listed = await listExpenses()
+    const listed = await listExpenses({ startDate: '2026-12-01', endDate: '2026-12-31' })
+    expect(gteMock).toHaveBeenCalledWith('occurred_on', '2026-12-01')
+    expect(lteMock).toHaveBeenCalledWith('occurred_on', '2026-12-31')
     expect(listed).toHaveLength(1)
 
     const createSingle = vi.fn().mockResolvedValue({
-      data: { id: 'e2', amount_cents: 500, note: 'Coffee' },
+      data: { id: 'e2', type: 'income', bucket: null, amount_cents: 250000, note: 'Paycheck' },
       error: null,
     })
     fromMock.mockReturnValueOnce({
       insert: () => ({ select: () => ({ single: createSingle }) }),
     })
     const created = await createExpense({
-      amount_cents: 500,
+      type: 'income',
+      bucket: null,
+      amount_cents: 250000,
       occurred_on: '2026-12-29',
       category_id: null,
-      note: ' Coffee ',
+      note: ' Paycheck ',
     })
     expect(created.id).toBe('e2')
 
     const updateSingle = vi.fn().mockResolvedValue({
-      data: { id: 'e2', amount_cents: 750 },
+      data: { id: 'e2', type: 'expense', bucket: 'fun', amount_cents: 750 },
       error: null,
     })
     fromMock.mockReturnValueOnce({
       update: () => ({ eq: () => ({ select: () => ({ single: updateSingle }) }) }),
     })
     const updated = await updateExpense('e2', {
+      type: 'expense',
+      bucket: 'fun',
       amount_cents: 750,
       occurred_on: '2026-12-29',
-      category_id: null,
+      category_id: 'c1',
       note: 'Latte',
     })
     expect(updated.amount_cents).toBe(750)

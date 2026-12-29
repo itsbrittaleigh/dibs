@@ -61,6 +61,6 @@ describe('App route guards', () => {
       </MemoryRouter>,
     )
 
-    expect(screen.getByRole('heading', { name: 'Expenses' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /add transaction/i })).toBeInTheDocument()
   })
 })

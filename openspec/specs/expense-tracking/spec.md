@@ -18,34 +18,72 @@ The system SHALL store each expense amount as a non-negative integer in minor cu
 - **THEN** the system prevents submission and displays a validation error
 
 ### Requirement: User-scoped expense categories
-The system SHALL allow authenticated users to create and select categories to organize their expenses.
+The system SHALL allow authenticated users to create, select, and delete categories to organize their transactions, while preventing duplicate category names and blocking deletion of categories referenced by existing transactions.
 
 #### Scenario: Creating a category
 - **WHEN** an authenticated user submits a new category name
-- **THEN** the system persists the category scoped to that user and makes it selectable for expenses
+- **THEN** the system persists the category scoped to that user and makes it selectable for transactions
 
 #### Scenario: Duplicate category name prevented per user
 - **WHEN** an authenticated user attempts to create a category with a name they already have
 - **THEN** the system rejects the duplicate and displays a clear error
 
+#### Scenario: Deleting an unused category
+- **WHEN** an authenticated user deletes a category that has no referencing transactions
+- **THEN** the system removes the category from persistence and updates the category list
+
+#### Scenario: Blocking deletion of a category in use
+- **WHEN** an authenticated user attempts to delete a category referenced by one or more transactions
+- **THEN** the system prevents deletion and displays an error explaining that the category is in use
+
 ### Requirement: Expense creation and listing
-The system SHALL allow authenticated users to create expenses with amount, date, optional category, and optional note, and view their expense list ordered by most recent date.
+The system SHALL allow authenticated users to create transactions (`expense` requiring both `bucket` and `category`; `income` with optional `bucket` and `category`), date, and optional note, and view their monthly transaction list ordered by most recent date.
 
 #### Scenario: Adding a new expense
-- **WHEN** an authenticated user submits a valid expense form
-- **THEN** the system persists the expense for that user and shows it in the expense list
+- **WHEN** an authenticated user submits a valid `expense` form with amount, date, bucket, and category
+- **THEN** the system persists the expense for that user and shows it in the transaction list
+
+#### Scenario: Rejecting an expense without a bucket or category
+- **WHEN** an authenticated user attempts to submit an `expense` without selecting both a bucket and a category
+- **THEN** the system prevents submission and displays a validation error
 
 #### Scenario: Empty expense list state
-- **WHEN** an authenticated user has no recorded expenses
-- **THEN** the system displays an empty state prompting them to add their first expense
+- **WHEN** an authenticated user has no recorded transactions in the selected month
+- **THEN** the system displays an empty state prompting them to add a transaction
+
+#### Scenario: Transactions ordered by most recent date
+- **WHEN** an authenticated user views, adds, or edits transactions across different dates in the selected month
+- **THEN** the system orders the transaction list by date descending so the most recent transactions appear at the top
 
 ### Requirement: Expense editing and deletion
-The system SHALL allow authenticated users to update or delete their existing expenses.
+The system SHALL allow authenticated users to update or delete their existing transactions.
 
 #### Scenario: Editing an existing expense
-- **WHEN** an authenticated user updates the amount, date, category, or note of an existing expense and saves
-- **THEN** the system persists the updated values and reflects them in the expense list
+- **WHEN** an authenticated user updates the type, amount, date, bucket, category, or note of an existing transaction and saves
+- **THEN** the system persists the updated values (enforcing expense bucket/category requirements when type is `expense`) and reflects them in the transaction list
 
 #### Scenario: Deleting an expense
-- **WHEN** an authenticated user deletes an existing expense
-- **THEN** the system removes the expense from persistence and updates the expense list
+- **WHEN** an authenticated user deletes an existing transaction
+- **THEN** the system removes the transaction from persistence and updates the transaction list
+
+### Requirement: Transaction types for income and expenses
+The system SHALL support a `type` of either `expense` or `income` on each transaction, storing both in minor currency units (cents) and displaying them distinctly in the transaction list.
+
+#### Scenario: Recording an unbucketed income transaction
+- **WHEN** an authenticated user submits an `income` transaction with amount `2500.00`, date, and no category or bucket
+- **THEN** the system persists the transaction with `type` `income`, `amount_cents` `250000`, `category_id` `null`, and `bucket` `null`
+
+#### Scenario: Recording a bucketed reimbursement income transaction
+- **WHEN** an authenticated user submits an `income` transaction with category `Travel` and bucket `Fun`
+- **THEN** the system persists the transaction with `type` `income`, category `Travel`, and bucket `Fun`
+
+### Requirement: Default category seeding
+The system SHALL seed each user's category list with the 20 default categories (`Cell phone service`, `Charitable donation`, `Debt`, `Entertainment`, `Groceries`, `Health and fitness`, `Insurance`, `Internet service`, `Investing`, `Miscellaneous`, `Pet care`, `Rent/mortgage`, `Restaurants`, `Saving`, `School`, `Stuff I wanted`, `Television`, `Transportation`, `Travel`, `Utilities`) when they have no categories, without automatic bucket assignment.
+
+#### Scenario: Seeding default categories for a user
+- **WHEN** an authenticated user without existing categories loads their categories
+- **THEN** the system creates all 20 default categories scoped to that user
+
+#### Scenario: Categories and buckets remain independent
+- **WHEN** an authenticated user selects any category in the transaction form
+- **THEN** the system does not automatically change or pre-fill the selected bucket
