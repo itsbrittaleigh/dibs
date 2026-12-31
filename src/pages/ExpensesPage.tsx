@@ -39,6 +39,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Skeleton } from '@/components/ui/skeleton'
 import { getBucketAllocations } from '@/lib/allocations'
 import {
   BUCKETS,
@@ -98,8 +99,10 @@ export default function ExpensesPage() {
   const sortPopoverRef = React.useRef<HTMLDivElement>(null)
   const [filters, setFilters] = React.useState<TransactionFilterState>(DEFAULT_TRANSACTION_FILTERS)
   const [sort, setSort] = React.useState<TransactionSortState>(DEFAULT_TRANSACTION_SORT)
-  const [loading, setLoading] = React.useState(true)
+  const [staticLoading, setStaticLoading] = React.useState(true)
+  const [expensesLoading, setExpensesLoading] = React.useState(true)
   const [loadError, setLoadError] = React.useState<string | null>(null)
+  const loading = staticLoading || expensesLoading
 
   const [dialogOpen, setDialogOpen] = React.useState(false)
   const [editingExpense, setEditingExpense] = React.useState<Expense | null>(null)
@@ -120,30 +123,54 @@ export default function ExpensesPage() {
 
   const monthRange = React.useMemo(() => getMonthRange(monthKey), [monthKey])
 
-  const refreshData = React.useCallback(async () => {
-    setLoading(true)
-    setLoadError(null)
-    try {
-      const [expData, catData, allocData, budgetData] = await Promise.all([
-        listExpenses(monthRange),
-        listCategories(),
-        getBucketAllocations(),
-        listCategoryBudgets(),
-      ])
-      setExpenses(sortTransactionsByRecentDate(expData))
-      setCategories(catData)
-      setAllocations(allocData)
-      setBudgetSnapshots(budgetData)
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Failed to load transactions.')
-    } finally {
-      setLoading(false)
+  React.useEffect(() => {
+    let active = true
+    const loadStatic = async () => {
+      setStaticLoading(true)
+      try {
+        const [catData, allocData, budgetData] = await Promise.all([
+          listCategories(),
+          getBucketAllocations(),
+          listCategoryBudgets(),
+        ])
+        if (!active) return
+        setCategories(catData)
+        setAllocations(allocData)
+        setBudgetSnapshots(budgetData)
+      } catch (err) {
+        if (!active) return
+        setLoadError(err instanceof Error ? err.message : 'Failed to load transactions.')
+      } finally {
+        if (active) setStaticLoading(false)
+      }
     }
-  }, [monthRange])
+    loadStatic()
+    return () => {
+      active = false
+    }
+  }, [])
 
   React.useEffect(() => {
-    refreshData()
-  }, [refreshData])
+    let active = true
+    const loadExpenses = async () => {
+      setExpensesLoading(true)
+      setLoadError(null)
+      try {
+        const expData = await listExpenses(monthRange)
+        if (!active) return
+        setExpenses(sortTransactionsByRecentDate(expData))
+      } catch (err) {
+        if (!active) return
+        setLoadError(err instanceof Error ? err.message : 'Failed to load transactions.')
+      } finally {
+        if (active) setExpensesLoading(false)
+      }
+    }
+    loadExpenses()
+    return () => {
+      active = false
+    }
+  }, [monthRange])
 
   React.useEffect(() => {
     if (!showFilters && !showSort) return
@@ -433,27 +460,39 @@ export default function ExpensesPage() {
                 <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
                   Total Income
                 </p>
-                <p className="text-2xl font-bold">{formatCents(benchmarks.totalIncomeCents)}</p>
+                {loading ? (
+                  <Skeleton className="mt-1 h-8 w-28" />
+                ) : (
+                  <p className="text-2xl font-bold">{formatCents(benchmarks.totalIncomeCents)}</p>
+                )}
               </div>
               <div>
                 <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
                   Net Spend
                 </p>
-                <p className="text-2xl font-bold">{formatCents(benchmarks.totalNetSpendCents)}</p>
+                {loading ? (
+                  <Skeleton className="mt-1 h-8 w-28" />
+                ) : (
+                  <p className="text-2xl font-bold">{formatCents(benchmarks.totalNetSpendCents)}</p>
+                )}
               </div>
             </div>
 
-            <span
-              className={`inline-flex w-fit items-center rounded-full px-3 py-1 text-xs font-medium ${
-                benchmarks.incomeDeltaCents >= 0
-                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                  : 'bg-destructive/15 text-destructive'
-              }`}
-            >
-              {benchmarks.incomeDeltaCents >= 0
-                ? `+${formatCents(benchmarks.incomeDeltaCents)} under income`
-                : `-${formatCents(Math.abs(benchmarks.incomeDeltaCents))} over income`}
-            </span>
+            {loading ? (
+              <Skeleton className="h-6 w-36 rounded-full" />
+            ) : (
+              <span
+                className={`inline-flex w-fit items-center rounded-full px-3 py-1 text-xs font-medium ${
+                  benchmarks.incomeDeltaCents >= 0
+                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                    : 'bg-destructive/15 text-destructive'
+                }`}
+              >
+                {benchmarks.incomeDeltaCents >= 0
+                  ? `+${formatCents(benchmarks.incomeDeltaCents)} under income`
+                  : `-${formatCents(Math.abs(benchmarks.incomeDeltaCents))} over income`}
+              </span>
+            )}
           </CardContent>
         </Card>
 
@@ -477,30 +516,42 @@ export default function ExpensesPage() {
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-2">
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
-                    <div className="flex items-baseline gap-1.5">
-                      <span className="text-2xl font-bold">{formatPct(bucket.actualPct)}</span>
-                      {bucket.actualPct !== null && (
-                        <span className="text-xs text-muted-foreground">of spend</span>
-                      )}
-                    </div>
-                    <span className="text-sm font-medium text-muted-foreground">
-                      {formatCents(bucket.netCents)}
-                    </span>
-                  </div>
-                  <div className="relative h-2 w-full overflow-hidden rounded-full bg-secondary">
-                    <div
-                      className={`h-full transition-all ${
-                        isOver ? 'bg-destructive' : 'bg-primary'
-                      }`}
-                      style={{ width: `${barWidth}%` }}
-                    />
-                    <div
-                      aria-hidden="true"
-                      className="absolute top-0 bottom-0 w-0.5 bg-foreground/60"
-                      style={{ left: `${bucket.targetPct}%` }}
-                    />
-                  </div>
+                  {loading ? (
+                    <>
+                      <div className="flex items-baseline justify-between gap-2">
+                        <Skeleton className="h-8 w-16" />
+                        <Skeleton className="h-5 w-16" />
+                      </div>
+                      <Skeleton className="h-2 w-full rounded-full" />
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="text-2xl font-bold">{formatPct(bucket.actualPct)}</span>
+                          {bucket.actualPct !== null && (
+                            <span className="text-xs text-muted-foreground">of spend</span>
+                          )}
+                        </div>
+                        <span className="text-sm font-medium text-muted-foreground">
+                          {formatCents(bucket.netCents)}
+                        </span>
+                      </div>
+                      <div className="relative h-2 w-full overflow-hidden rounded-full bg-secondary">
+                        <div
+                          className={`h-full transition-all ${
+                            isOver ? 'bg-destructive' : 'bg-primary'
+                          }`}
+                          style={{ width: `${barWidth}%` }}
+                        />
+                        <div
+                          aria-hidden="true"
+                          className="absolute top-0 bottom-0 w-0.5 bg-foreground/60"
+                          style={{ left: `${bucket.targetPct}%` }}
+                        />
+                      </div>
+                    </>
+                  )}
                 </CardContent>
               </Card>
             )
@@ -996,9 +1047,24 @@ export default function ExpensesPage() {
           )}
 
           {loading ? (
-            <p className="py-8 text-center text-sm text-muted-foreground" role="status">
-              Loading transactions...
-            </p>
+            <div data-testid="transactions-skeleton" className="divide-y">
+              <span className="sr-only" role="status">
+                Loading transactions...
+              </span>
+              {Array.from({ length: 5 }).map((_, idx) => (
+                <div key={idx} className="flex items-center justify-between gap-4 py-3">
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <Skeleton className="h-4 w-44" />
+                    <Skeleton className="h-3 w-28" />
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Skeleton className="h-5 w-16" />
+                    <Skeleton className="h-8 w-8" />
+                    <Skeleton className="h-8 w-8" />
+                  </div>
+                </div>
+              ))}
+            </div>
           ) : expenses.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-3 py-10 text-center">
               <p className="text-sm text-muted-foreground">

@@ -220,4 +220,15 @@ describe('SettingsPage', () => {
       expect(screen.queryByText('Effective 2026-12')).not.toBeInTheDocument()
     })
   })
+
+  it('renders two-column skeleton and status announcement while loading settings', () => {
+    vi.mocked(allocationsLib.getBucketAllocations).mockReturnValue(new Promise(() => {}))
+    vi.mocked(categoriesLib.listCategories).mockReturnValue(new Promise(() => {}))
+    vi.mocked(categoryBudgetsLib.listCategoryBudgets).mockReturnValue(new Promise(() => {}))
+
+    render(<SettingsPage />)
+
+    expect(screen.getByRole('status')).toHaveTextContent('Loading settings...')
+    expect(screen.getByTestId('settings-skeleton')).toBeInTheDocument()
+  })
 })

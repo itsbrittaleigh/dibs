@@ -685,4 +685,17 @@ describe('ExpensesPage', () => {
     expect(items[0]).toHaveTextContent('$85.00')
     expect(items[1]).toHaveTextContent('$12.00')
   })
+
+  it('renders skeleton placeholders and status announcement while loading transactions', () => {
+    vi.mocked(expensesLib.listExpenses).mockReturnValue(new Promise(() => {}))
+    vi.mocked(categoriesLib.listCategories).mockReturnValue(new Promise(() => {}))
+    vi.mocked(allocationsLib.getBucketAllocations).mockReturnValue(new Promise(() => {}))
+    vi.mocked(categoryBudgetsLib.listCategoryBudgets).mockReturnValue(new Promise(() => {}))
+
+    render(<ExpensesPage />)
+
+    expect(screen.getByRole('status')).toHaveTextContent('Loading transactions...')
+    expect(screen.getByTestId('transactions-skeleton')).toBeInTheDocument()
+    expect(screen.queryByText('$0.00')).not.toBeInTheDocument()
+  })
 })

@@ -11,6 +11,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Skeleton } from '@/components/ui/skeleton'
 import { getBucketAllocations, saveBucketAllocations } from '@/lib/allocations'
 import {
   type BucketAllocations,
@@ -315,7 +316,45 @@ export default function SettingsPage() {
       )}
 
       {loading ? (
-        <p className="py-8 text-center text-sm text-muted-foreground">Loading settings...</p>
+        <div
+          data-testid="settings-skeleton"
+          className="flex flex-col gap-6 md:grid md:grid-cols-[220px_1fr] md:items-start"
+        >
+          <span className="sr-only" role="status">
+            Loading settings...
+          </span>
+          <div className="flex flex-row gap-1 overflow-x-auto md:flex-col">
+            <Skeleton className="h-10 w-44 md:w-full" />
+            <Skeleton className="h-10 w-32 md:w-full" />
+            <Skeleton className="h-10 w-40 md:w-full" />
+          </div>
+          <Card>
+            <CardHeader className="space-y-2">
+              <Skeleton className="h-6 w-48" />
+              <Skeleton className="h-4 w-72 max-w-full" />
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div className="space-y-2">
+                  <Skeleton className="h-4 w-20" />
+                  <Skeleton className="h-10 w-full" />
+                </div>
+                <div className="space-y-2">
+                  <Skeleton className="h-4 w-16" />
+                  <Skeleton className="h-10 w-full" />
+                </div>
+                <div className="space-y-2">
+                  <Skeleton className="h-4 w-24" />
+                  <Skeleton className="h-10 w-full" />
+                </div>
+              </div>
+              <div className="flex justify-between pt-2">
+                <Skeleton className="h-5 w-24" />
+                <Skeleton className="h-10 w-28" />
+              </div>
+            </CardContent>
+          </Card>
+        </div>
       ) : (
         <div className="flex flex-col gap-6 md:grid md:grid-cols-[220px_1fr] md:items-start">
           <nav
