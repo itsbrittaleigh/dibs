@@ -10,7 +10,9 @@ import {
   Filter,
   Pencil,
   Plus,
+  Search,
   Trash2,
+  X,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -49,6 +51,7 @@ import {
   DEFAULT_TRANSACTION_SORT,
   filterTransactions,
   formatMonthLabel,
+  formatShortDate,
   getBucketLabel,
   getCurrentMonthKey,
   getMonthRange,
@@ -107,9 +110,13 @@ export default function ExpensesPage() {
   const [categoryId, setCategoryId] = React.useState<string>(NONE_VALUE)
   const [note, setNote] = React.useState('')
   const [newCategoryName, setNewCategoryName] = React.useState('')
+  const [showNewCategory, setShowNewCategory] = React.useState(false)
   const [formError, setFormError] = React.useState<string | null>(null)
   const [saving, setSaving] = React.useState(false)
   const [creatingCategory, setCreatingCategory] = React.useState(false)
+  const [deletingExpense, setDeletingExpense] = React.useState<Expense | null>(null)
+  const [deleting, setDeleting] = React.useState(false)
+  const amountInputRef = React.useRef<HTMLInputElement>(null)
 
   const monthRange = React.useMemo(() => getMonthRange(monthKey), [monthKey])
 
@@ -234,14 +241,18 @@ export default function ExpensesPage() {
   }
 
   const openAddDialog = () => {
+    const currentMonth = getCurrentMonthKey()
+    const isCurrentMonth =
+      monthKey.year === currentMonth.year && monthKey.month === currentMonth.month
     setEditingExpense(null)
     setTxType('expense')
     setTxBucket(NONE_VALUE)
     setAmountInput('')
-    setOccurredOn(todayIsoDate())
+    setOccurredOn(isCurrentMonth ? todayIsoDate() : monthRange.startDate)
     setCategoryId(NONE_VALUE)
     setNote('')
     setNewCategoryName('')
+    setShowNewCategory(false)
     setFormError(null)
     setDialogOpen(true)
   }
@@ -255,6 +266,7 @@ export default function ExpensesPage() {
     setCategoryId(expense.category_id ?? NONE_VALUE)
     setNote(expense.note)
     setNewCategoryName('')
+    setShowNewCategory(false)
     setFormError(null)
     setDialogOpen(true)
   }
@@ -270,6 +282,7 @@ export default function ExpensesPage() {
       )
       setCategoryId(created.id)
       setNewCategoryName('')
+      setShowNewCategory(false)
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to create category.')
     } finally {
@@ -277,8 +290,7 @@ export default function ExpensesPage() {
     }
   }
 
-  const handleSaveExpense = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const saveExpense = async (keepOpen: boolean) => {
     setFormError(null)
 
     const amountCents = parseAmountToCents(amountInput)
@@ -325,6 +337,7 @@ export default function ExpensesPage() {
               : prev.filter((item) => item.id !== updated.id),
           ),
         )
+        setDialogOpen(false)
       } else {
         const created = await createExpense(payload)
         if (
@@ -333,8 +346,14 @@ export default function ExpensesPage() {
         ) {
           setExpenses((prev) => sortTransactionsByRecentDate([created, ...prev]))
         }
+        if (keepOpen) {
+          setAmountInput('')
+          setNote('')
+          setTimeout(() => amountInputRef.current?.focus(), 0)
+        } else {
+          setDialogOpen(false)
+        }
       }
-      setDialogOpen(false)
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to save transaction.')
     } finally {
@@ -342,13 +361,23 @@ export default function ExpensesPage() {
     }
   }
 
-  const handleDelete = async (id: string) => {
+  const handleSaveExpense = async (e: React.FormEvent) => {
+    e.preventDefault()
+    await saveExpense(false)
+  }
+
+  const handleConfirmDelete = async () => {
+    if (!deletingExpense) return
     setLoadError(null)
+    setDeleting(true)
     try {
-      await deleteExpense(id)
-      setExpenses((prev) => prev.filter((item) => item.id !== id))
+      await deleteExpense(deletingExpense.id)
+      setExpenses((prev) => prev.filter((item) => item.id !== deletingExpense.id))
+      setDeletingExpense(null)
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Failed to delete transaction.')
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -609,12 +638,33 @@ export default function ExpensesPage() {
               )}
             </div>
             {!loading && expenses.length > 0 && (
-              <div className="flex items-center gap-1.5">
-                {filtersActive && (
-                  <Button type="button" variant="ghost" size="sm" onClick={clearFilters}>
-                    Clear filters
-                  </Button>
-                )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="relative">
+                  <Search
+                    className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                  <Input
+                    type="search"
+                    aria-label="Search transactions by note"
+                    placeholder="Search notes..."
+                    value={filters.search}
+                    onChange={(e) =>
+                      setFilters((prev) => ({ ...prev, search: e.target.value }))
+                    }
+                    className="h-9 w-40 pl-8 pr-7 text-xs sm:w-48"
+                  />
+                  {filters.search && (
+                    <button
+                      type="button"
+                      aria-label="Clear search"
+                      onClick={() => setFilters((prev) => ({ ...prev, search: '' }))}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
                 <div ref={filterPopoverRef} className="relative">
                   <Button
                     type="button"
@@ -822,6 +872,7 @@ export default function ExpensesPage() {
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value="date">Date</SelectItem>
+                            <SelectItem value="amount">Amount</SelectItem>
                             <SelectItem value="category">Category</SelectItem>
                             <SelectItem value="bucket">Bucket</SelectItem>
                             <SelectItem value="type">Type</SelectItem>
@@ -862,6 +913,88 @@ export default function ExpensesPage() {
           </div>
         </CardHeader>
         <CardContent>
+          {!loading && filtersActive && (
+            <div
+              aria-label="Active filters"
+              className="mb-3 flex flex-wrap items-center gap-1.5"
+            >
+              {filters.search.trim() !== '' && (
+                <button
+                  type="button"
+                  onClick={() => setFilters((prev) => ({ ...prev, search: '' }))}
+                  className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-0.5 text-xs font-medium text-secondary-foreground hover:bg-secondary/80"
+                >
+                  <span>Search: &ldquo;{filters.search.trim()}&rdquo;</span>
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              )}
+              {filters.types.map((t) => (
+                <button
+                  key={`type-${t}`}
+                  type="button"
+                  onClick={() => toggleFilterValue('types', t)}
+                  className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-0.5 text-xs font-medium text-secondary-foreground hover:bg-secondary/80"
+                >
+                  <span>Type: {t === 'expense' ? 'Expense' : 'Income'}</span>
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              ))}
+              {filters.categoryIds.map((catId) => {
+                const label =
+                  catId === UNCATEGORIZED_FILTER_KEY
+                    ? 'Uncategorized'
+                    : (categoryMap.get(catId) ?? 'Unknown')
+                return (
+                  <button
+                    key={`cat-${catId}`}
+                    type="button"
+                    onClick={() => toggleFilterValue('categoryIds', catId)}
+                    className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-0.5 text-xs font-medium text-secondary-foreground hover:bg-secondary/80"
+                  >
+                    <span>Category: {label}</span>
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                )
+              })}
+              {filters.buckets.map((b) => {
+                const label =
+                  b === NO_BUCKET_FILTER_KEY ? 'No bucket' : getBucketLabel(b as BucketId)
+                return (
+                  <button
+                    key={`bucket-${b}`}
+                    type="button"
+                    onClick={() => toggleFilterValue('buckets', b)}
+                    className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-0.5 text-xs font-medium text-secondary-foreground hover:bg-secondary/80"
+                  >
+                    <span>Bucket: {label}</span>
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                )
+              })}
+              {(filters.dateFrom || filters.dateTo) && (
+                <button
+                  type="button"
+                  onClick={() => setFilters((prev) => ({ ...prev, dateFrom: '', dateTo: '' }))}
+                  className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-0.5 text-xs font-medium text-secondary-foreground hover:bg-secondary/80"
+                >
+                  <span>
+                    Date: {filters.dateFrom || '...'} to {filters.dateTo || '...'}
+                  </span>
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-6 px-2 text-xs"
+                onClick={clearFilters}
+              >
+                Clear filters
+              </Button>
+            </div>
+          )}
+
           {loading ? (
             <p className="py-8 text-center text-sm text-muted-foreground" role="status">
               Loading transactions...
@@ -908,7 +1041,7 @@ export default function ExpensesPage() {
                         )}
                       </div>
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                        <span>{expense.occurred_on}</span>
+                        <span>{formatShortDate(expense.occurred_on)}</span>
                         {expense.bucket && (
                           <>
                             <span aria-hidden="true">·</span>
@@ -945,7 +1078,7 @@ export default function ExpensesPage() {
                           variant="ghost"
                           size="icon"
                           aria-label={`Delete transaction ${formatCents(expense.amount_cents)}`}
-                          onClick={() => handleDelete(expense.id)}
+                          onClick={() => setDeletingExpense(expense)}
                         >
                           <Trash2 className="h-4 w-4 text-destructive" aria-hidden="true" />
                         </Button>
@@ -1008,12 +1141,14 @@ export default function ExpensesPage() {
               <div className="space-y-2">
                 <Label htmlFor="expense-amount">Amount (USD)</Label>
                 <Input
+                  ref={amountInputRef}
                   id="expense-amount"
                   inputMode="decimal"
                   placeholder="12.50"
                   value={amountInput}
                   onChange={(e) => setAmountInput(e.target.value)}
                   disabled={saving}
+                  autoFocus
                   required
                 />
               </div>
@@ -1053,9 +1188,21 @@ export default function ExpensesPage() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="expense-category">
-                Category {txType === 'income' ? '(optional)' : ''}
-              </Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="expense-category">
+                  Category {txType === 'income' ? '(optional)' : ''}
+                </Label>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-auto px-2 py-0.5 text-xs"
+                  onClick={() => setShowNewCategory((prev) => !prev)}
+                  disabled={saving || creatingCategory}
+                >
+                  {showNewCategory ? 'Cancel new category' : '+ New category'}
+                </Button>
+              </div>
               <Select value={categoryId} onValueChange={setCategoryId} disabled={saving}>
                 <SelectTrigger id="expense-category">
                   <SelectValue placeholder="Select a category" />
@@ -1072,23 +1219,25 @@ export default function ExpensesPage() {
                 </SelectContent>
               </Select>
 
-              <div className="flex gap-2 pt-1">
-                <Input
-                  aria-label="New category name"
-                  placeholder="New category name..."
-                  value={newCategoryName}
-                  onChange={(e) => setNewCategoryName(e.target.value)}
-                  disabled={saving || creatingCategory}
-                />
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={handleCreateCategory}
-                  disabled={saving || creatingCategory || !newCategoryName.trim()}
-                >
-                  {creatingCategory ? 'Adding...' : 'Add'}
-                </Button>
-              </div>
+              {showNewCategory && (
+                <div className="flex gap-2 pt-1">
+                  <Input
+                    aria-label="New category name"
+                    placeholder="New category name..."
+                    value={newCategoryName}
+                    onChange={(e) => setNewCategoryName(e.target.value)}
+                    disabled={saving || creatingCategory}
+                  />
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={handleCreateCategory}
+                    disabled={saving || creatingCategory || !newCategoryName.trim()}
+                  >
+                    {creatingCategory ? 'Adding...' : 'Add'}
+                  </Button>
+                </div>
+              )}
             </div>
 
             <div className="space-y-2">
@@ -1111,6 +1260,16 @@ export default function ExpensesPage() {
               >
                 Cancel
               </Button>
+              {!editingExpense && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => saveExpense(true)}
+                  disabled={saving}
+                >
+                  Save &amp; add another
+                </Button>
+              )}
               <Button type="submit" disabled={saving}>
                 {saving
                   ? 'Saving...'
@@ -1120,6 +1279,42 @@ export default function ExpensesPage() {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={deletingExpense !== null}
+        onOpenChange={(open) => {
+          if (!open && !deleting) setDeletingExpense(null)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete transaction</DialogTitle>
+            <DialogDescription>
+              {deletingExpense
+                ? `Are you sure you want to delete this ${formatCents(deletingExpense.amount_cents)} ${deletingExpense.type}${deletingExpense.note ? ` (${deletingExpense.note})` : ''}? This action cannot be undone.`
+                : ''}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setDeletingExpense(null)}
+              disabled={deleting}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={handleConfirmDelete}
+              disabled={deleting}
+            >
+              {deleting ? 'Deleting...' : 'Delete'}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

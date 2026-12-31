@@ -66,6 +66,7 @@ export const UNCATEGORIZED_FILTER_KEY = '__uncategorized__'
 export const NO_BUCKET_FILTER_KEY = '__no_bucket__'
 
 export interface TransactionFilterState {
+  search: string
   types: TransactionType[]
   categoryIds: string[]
   buckets: string[]
@@ -74,6 +75,7 @@ export interface TransactionFilterState {
 }
 
 export const DEFAULT_TRANSACTION_FILTERS: TransactionFilterState = {
+  search: '',
   types: [],
   categoryIds: [],
   buckets: [],
@@ -81,7 +83,7 @@ export const DEFAULT_TRANSACTION_FILTERS: TransactionFilterState = {
   dateTo: '',
 }
 
-export type TransactionSortField = 'date' | 'category' | 'bucket' | 'type'
+export type TransactionSortField = 'date' | 'amount' | 'category' | 'bucket' | 'type'
 export type TransactionSortDirection = 'asc' | 'desc'
 
 export interface TransactionSortState {
@@ -96,6 +98,7 @@ export const DEFAULT_TRANSACTION_SORT: TransactionSortState = {
 
 export function hasActiveTransactionFilters(filters: TransactionFilterState): boolean {
   return (
+    filters.search.trim() !== '' ||
     filters.types.length > 0 ||
     filters.categoryIds.length > 0 ||
     filters.buckets.length > 0 ||
@@ -108,7 +111,12 @@ export function filterTransactions(
   transactions: Expense[],
   filters: TransactionFilterState,
 ): Expense[] {
+  const searchQuery = filters.search.trim().toLowerCase()
+
   return transactions.filter((tx) => {
+    if (searchQuery && !tx.note.toLowerCase().includes(searchQuery)) {
+      return false
+    }
     if (filters.types.length > 0 && !filters.types.includes(tx.type)) {
       return false
     }
@@ -152,6 +160,12 @@ export function sortTransactions(
       const dateCmp = a.occurred_on.localeCompare(b.occurred_on)
       if (dateCmp !== 0) return dateCmp * dir
       return a.created_at.localeCompare(b.created_at) * dir
+    }
+
+    if (sort.field === 'amount') {
+      const amtCmp = a.amount_cents - b.amount_cents
+      if (amtCmp !== 0) return amtCmp * dir
+      return compareRecentDateDesc(a, b)
     }
 
     if (sort.field === 'category') {
@@ -202,6 +216,16 @@ export function formatMonthLabel(key: MonthKey): string {
   return new Intl.DateTimeFormat('en-US', {
     month: 'long',
     year: 'numeric',
+  }).format(date)
+}
+
+export function formatShortDate(isoDate: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate)
+  if (!match) return isoDate
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
   }).format(date)
 }
 

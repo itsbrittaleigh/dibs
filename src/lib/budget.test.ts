@@ -8,7 +8,9 @@ import {
   filterTransactions,
   formatMonthKey,
   formatMonthLabel,
+  formatShortDate,
   getMonthRange,
+  hasActiveTransactionFilters,
   NO_BUCKET_FILTER_KEY,
   resolveActiveBudget,
   shiftMonth,
@@ -302,5 +304,54 @@ describe('transaction filtering and sorting', () => {
     )
     // income (t4 Dec 20, t3 Dec 01), expense (t5 Dec 22, t2 Dec 15, t1 Dec 10)
     expect(byTypeDesc.map((t) => t.id)).toEqual(['t4', 't3', 't5', 't2', 't1'])
+  })
+
+  it('filters by case-insensitive note search and reports active state', () => {
+    expect(hasActiveTransactionFilters(DEFAULT_TRANSACTION_FILTERS)).toBe(false)
+    expect(hasActiveTransactionFilters({ ...DEFAULT_TRANSACTION_FILTERS, search: '  ' })).toBe(
+      false,
+    )
+    expect(hasActiveTransactionFilters({ ...DEFAULT_TRANSACTION_FILTERS, search: 'refund' })).toBe(
+      true,
+    )
+
+    const matched = filterTransactions(sampleTransactions, {
+      ...DEFAULT_TRANSACTION_FILTERS,
+      search: '  REFUND ',
+    })
+    expect(matched.map((t) => t.id)).toEqual(['t4'])
+  })
+
+  it('sorts by amount ascending and descending with recent-date tie-breaker', () => {
+    const byAmtDesc = sortTransactions(
+      sampleTransactions,
+      { field: 'amount', direction: 'desc' },
+      categoryMap,
+    )
+    // t3: 250000, t4: 5000, t1: 4500, t2: 3200, t5: 1000
+    expect(byAmtDesc.map((t) => t.id)).toEqual(['t3', 't4', 't1', 't2', 't5'])
+
+    const byAmtAsc = sortTransactions(
+      sampleTransactions,
+      { field: 'amount', direction: 'asc' },
+      categoryMap,
+    )
+    expect(byAmtAsc.map((t) => t.id)).toEqual(['t5', 't2', 't1', 't4', 't3'])
+
+    const tied = sortTransactions(
+      [
+        { ...sampleTransactions[0], id: 'old', amount_cents: 1000, occurred_on: '2026-12-01' },
+        { ...sampleTransactions[0], id: 'new', amount_cents: 1000, occurred_on: '2026-12-20' },
+      ],
+      { field: 'amount', direction: 'asc' },
+      categoryMap,
+    )
+    expect(tied.map((t) => t.id)).toEqual(['new', 'old'])
+  })
+
+  it('formats YYYY-MM-DD as a friendly short date without UTC shift', () => {
+    expect(formatShortDate('2026-12-31')).toBe('Dec 31')
+    expect(formatShortDate('2026-01-01')).toBe('Jan 1')
+    expect(formatShortDate('invalid')).toBe('invalid')
   })
 })

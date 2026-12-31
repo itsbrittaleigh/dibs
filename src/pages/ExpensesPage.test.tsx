@@ -174,14 +174,20 @@ describe('ExpensesPage', () => {
       expect(screen.getByText('+$600.00 under income')).toBeInTheDocument()
     })
 
-    // Delete expense
+    // Delete expense: cancel first, then confirm
     await user.click(screen.getByRole('button', { name: 'Delete transaction $400.00' }))
+    expect(screen.getByRole('heading', { name: 'Delete transaction' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByText('$400.00', { selector: 'span.font-semibold' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Delete transaction $400.00' }))
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
     await waitFor(() => {
       expect(screen.queryByText('$400.00', { selector: 'span.font-semibold' })).not.toBeInTheDocument()
     })
   })
 
-  it('omits Targets and Categories header buttons and supports inline category creation in transaction modal', async () => {
+  it('omits Targets and Categories header buttons and supports collapsible inline category creation in transaction modal', async () => {
     const user = userEvent.setup()
     vi.mocked(expensesLib.listExpenses).mockResolvedValue([])
     vi.mocked(categoriesLib.listCategories).mockResolvedValue([
@@ -204,12 +210,15 @@ describe('ExpensesPage', () => {
     expect(screen.queryByRole('button', { name: /^categories$/i })).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /add transaction/i }))
+    expect(screen.queryByLabelText('New category name')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '+ New category' }))
     await user.type(screen.getByLabelText('New category name'), 'Subscriptions')
     await user.click(screen.getByRole('button', { name: 'Add' }))
 
     await waitFor(() => {
       expect(categoriesLib.createCategory).toHaveBeenCalledWith('Subscriptions')
       expect(screen.getByRole('combobox', { name: /Category/i })).toHaveTextContent('Subscriptions')
+      expect(screen.queryByLabelText('New category name')).not.toBeInTheDocument()
     })
   })
 
@@ -527,5 +536,153 @@ describe('ExpensesPage', () => {
     await user.click(screen.getByRole('button', { name: 'Toggle transaction sorting' }))
     expect(screen.getByLabelText('Sort transactions by')).toHaveTextContent('Date')
     expect(screen.getByRole('button', { name: 'Sort descending' })).toBeInTheDocument()
+  })
+
+  it('auto-focuses amount, uses smart default date for past months, and supports Save & add another', async () => {
+    const user = userEvent.setup()
+    vi.mocked(expensesLib.listExpenses).mockResolvedValue([])
+    vi.mocked(categoriesLib.listCategories).mockResolvedValue([
+      { id: 'c1', user_id: 'u1', name: 'Groceries', created_at: '2026-01-01' },
+    ])
+
+    const prevMonth = shiftMonth(getCurrentMonthKey(), -1)
+    const prevMonthFirstDay = `${formatMonthKey(prevMonth)}-01`
+
+    vi.mocked(expensesLib.createExpense)
+      .mockResolvedValueOnce({
+        id: 'e1',
+        user_id: 'u1',
+        category_id: 'c1',
+        type: 'expense',
+        bucket: 'needs',
+        amount_cents: 1250,
+        occurred_on: prevMonthFirstDay,
+        note: 'Milk',
+        created_at: '2026-01-01T10:00:00Z',
+        updated_at: '2026-01-01T10:00:00Z',
+      })
+      .mockResolvedValueOnce({
+        id: 'e2',
+        user_id: 'u1',
+        category_id: 'c1',
+        type: 'expense',
+        bucket: 'needs',
+        amount_cents: 2000,
+        occurred_on: prevMonthFirstDay,
+        note: 'Bread',
+        created_at: '2026-01-01T10:05:00Z',
+        updated_at: '2026-01-01T10:05:00Z',
+      })
+
+    render(<ExpensesPage />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Previous month' })).toBeInTheDocument()
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Previous month' }))
+    await waitFor(() => {
+      expect(expensesLib.listExpenses).toHaveBeenCalledTimes(2)
+    })
+
+    await user.click(screen.getByRole('button', { name: /add transaction/i }))
+
+    const amountField = screen.getByLabelText('Amount (USD)')
+    expect(amountField).toHaveFocus()
+    expect(screen.getByLabelText('Date')).toHaveValue(prevMonthFirstDay)
+
+    await user.type(amountField, '12.50')
+    await user.click(screen.getByLabelText(/Bucket/i))
+    await user.click(screen.getByRole('option', { name: 'Needs' }))
+    await user.click(screen.getByLabelText(/Category/i))
+    await user.click(screen.getByRole('option', { name: 'Groceries' }))
+    await user.type(screen.getByLabelText('Note (optional)'), 'Milk')
+
+    await user.click(screen.getByRole('button', { name: 'Save & add another' }))
+
+    await waitFor(() => {
+      expect(expensesLib.createExpense).toHaveBeenCalledTimes(1)
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+      expect(screen.getByLabelText('Amount (USD)')).toHaveValue('')
+      expect(screen.getByLabelText('Note (optional)')).toHaveValue('')
+      expect(screen.getByLabelText('Amount (USD)')).toHaveFocus()
+    })
+
+    await user.type(screen.getByLabelText('Amount (USD)'), '20.00')
+    await user.type(screen.getByLabelText('Note (optional)'), 'Bread')
+    await user.click(screen.getByRole('button', { name: 'Save transaction' }))
+
+    await waitFor(() => {
+      expect(expensesLib.createExpense).toHaveBeenCalledTimes(2)
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(screen.getByText('— Milk')).toBeInTheDocument()
+      expect(screen.getByText('— Bread')).toBeInTheDocument()
+    })
+  })
+
+  it('supports note search, amount sorting, friendly short dates, and removable active filter chips', async () => {
+    const user = userEvent.setup()
+    const d05 = currentMonthIso('05')
+    const d15 = currentMonthIso('15')
+
+    vi.mocked(categoriesLib.listCategories).mockResolvedValue([
+      { id: 'c1', user_id: 'u1', name: 'Groceries', created_at: '2026-01-01' },
+      { id: 'c2', user_id: 'u1', name: 'Restaurants', created_at: '2026-01-01' },
+    ])
+    vi.mocked(expensesLib.listExpenses).mockResolvedValue([
+      {
+        id: 't-small',
+        user_id: 'u1',
+        type: 'expense',
+        bucket: 'fun',
+        category_id: 'c2',
+        amount_cents: 1200,
+        occurred_on: d15,
+        note: 'Coffee shop',
+        created_at: `${d15}T10:00:00Z`,
+        updated_at: `${d15}T10:00:00Z`,
+      },
+      {
+        id: 't-large',
+        user_id: 'u1',
+        type: 'expense',
+        bucket: 'needs',
+        category_id: 'c1',
+        amount_cents: 8500,
+        occurred_on: d05,
+        note: 'Weekly groceries',
+        created_at: `${d05}T10:00:00Z`,
+        updated_at: `${d05}T10:00:00Z`,
+      },
+    ])
+
+    render(<ExpensesPage />)
+
+    await waitFor(() => {
+      expect(screen.getByText('2 total')).toBeInTheDocument()
+    })
+
+    // Friendly short dates (no raw YYYY-MM-DD)
+    expect(screen.queryByText(d15)).not.toBeInTheDocument()
+
+    // Search by note
+    await user.type(screen.getByLabelText('Search transactions by note'), 'coffee')
+    expect(screen.getByText('Showing 1 of 2')).toBeInTheDocument()
+    expect(screen.getByText('— Coffee shop')).toBeInTheDocument()
+    expect(screen.queryByText('— Weekly groceries')).not.toBeInTheDocument()
+
+    // Active filter chip appears and clicking it removes the search filter
+    const searchChip = screen.getByRole('button', { name: /Search: .*coffee/i })
+    await user.click(searchChip)
+    expect(screen.getByText('2 total')).toBeInTheDocument()
+
+    // Sort by Amount descending -> $85.00 first, $12.00 second
+    await user.click(screen.getByRole('button', { name: 'Toggle transaction sorting' }))
+    await user.click(screen.getByLabelText('Sort transactions by'))
+    await user.click(screen.getByRole('option', { name: 'Amount' }))
+
+    const items = screen.getAllByRole('listitem')
+    expect(items[0]).toHaveTextContent('$85.00')
+    expect(items[1]).toHaveTextContent('$12.00')
   })
 })
